@@ -10,14 +10,14 @@ pub fn survival_until_lysis(model: &Model) -> f64 {
 pub fn proliferation_threshold(model: &Model) -> Option<f64> {
     let gain = model.phage.burst * survival_until_lysis(model) - 1.0;
     let loss = model.phage.decay + model.dilution;
-    (gain > 0.0 && model.phage.adsorption > 0.0).then(|| loss / (model.phage.adsorption * gain))
+    (gain > 0.0 && model.phage.adsorption > 0.0).then_some(loss / (model.phage.adsorption * gain))
 }
 
 pub fn inundation_threshold(model: &Model) -> Option<f64> {
     let speed = (model.growth.maximum() - model.dilution).max(0.0);
     let attack = model.phage.adsorption;
     let limit = model.phage.crowding.unwrap_or(f64::INFINITY);
-    (attack * limit > speed).then(|| speed / (attack - speed / limit))
+    (attack * limit > speed).then_some(speed / (attack - speed / limit))
 }
 
 pub fn critical_immune_density(model: &Model) -> Option<f64> {

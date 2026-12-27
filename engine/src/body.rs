@@ -84,7 +84,7 @@ impl Body {
     }
 
     pub fn resting_target(&self) -> Option<f64> {
-        (self.renewal > 0.0).then(|| self.supply / self.renewal)
+        (self.renewal > 0.0).then_some(self.supply / self.renewal)
     }
 
     pub fn check(&self) -> Result<(), EngineError> {
