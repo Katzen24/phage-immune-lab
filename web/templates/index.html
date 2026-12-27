@@ -1,0 +1,357 @@
+{% macro slider(bind, label, low, high, step=1, log=False, zero=False) -%}
+<div class="slider" data-slide="{{ bind }}" data-low="{{ low }}" data-high="{{ high }}" data-step="{{ step }}"{% if log %} data-log="true"{% endif %}{% if zero %} data-zero="true"{% endif %}>
+  <label for="{{ bind | replace('.', '-') }}">{{ label }}</label>
+  <input type="range" aria-label="{{ label }}">
+  <input type="text" inputmode="decimal" id="{{ bind | replace('.', '-') }}" autocomplete="off" spellcheck="false">
+  <p class="hint"></p>
+</div>
+{%- endmacro %}
+{% macro check(label, bind) -%}
+<label class="check"><input type="checkbox" data-bind="{{ bind }}"> {{ label }}</label>
+{%- endmacro %}
+{% macro picker(bind, label, options) -%}
+<label class="picker">{{ label }}
+  <select data-bind="{{ bind }}">{% for value, text in options %}<option value="{{ value }}">{{ text }}</option>{% endfor %}</select>
+</label>
+{%- endmacro %}
+{% macro segmented(bind, label, options) -%}
+<div class="segmented" role="group" aria-label="{{ label }}" data-bind="{{ bind }}">{% for value, text in options %}<button type="button" data-value="{{ value }}">{{ text }}</button>{% endfor %}</div>
+{%- endmacro %}
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0f18">
+<title>Phage Immune Lab</title>
+<link rel="icon" href="{{ url_for('static', filename='icon.svg') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='vendor/katex/katex.min.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body data-mode="drop" data-tab="controls" data-left="open" data-info="closed" data-strip="open" data-focus="false" data-compare="false" data-learning="false" data-busy="true">
+<header class="bar">
+  <h1>Phage Immune Lab</h1>
+  <nav class="modes" aria-label="Simulation">
+    <button type="button" data-mode="drop">Drop</button>
+    <button type="button" data-mode="culture">Flask</button>
+    <button type="button" data-mode="rivals">Rivals</button>
+    <button type="button" data-mode="infection">Infection</button>
+    <button type="button" data-mode="body">Human virus</button>
+  </nav>
+  <div class="actions">
+    <button type="button" id="learn">Learn</button>
+    <button type="button" id="compare">Compare</button>
+    <button type="button" id="share">Share</button>
+    <button type="button" id="export">Export</button>
+    <button type="button" id="agents">Agents</button>
+    <button type="button" id="accuracy">Accuracy</button>
+    <button type="button" id="info" title="Explanation, numbers and equations of this run (I)">Info</button>
+  </div>
+</header>
+
+<main>
+  <div id="viewports">
+    <button type="button" id="left-toggle" class="edge" title="Hide or show the controls (C)" aria-label="Controls" aria-expanded="true"></button>
+  </div>
+  <div id="tabs" role="tablist" aria-label="Panel">
+    <button type="button" role="tab" data-tab="explain">Info</button>
+    <button type="button" role="tab" data-tab="controls">Controls</button>
+    <button type="button" role="tab" data-tab="plots">Plots</button>
+  </div>
+  <section id="plots" data-panel="plots" aria-label="Plots">
+    <button type="button" id="strip-toggle" title="Hide or show the curves (P)" aria-expanded="true"></button>
+  </section>
+
+  <aside class="controls" data-panel="controls" aria-label="Controls">
+    <section id="versus">
+      <div id="sides" class="segmented" role="group" aria-label="Side"><button type="button" data-side="0">Left</button><button type="button" data-side="1">Right</button></div>
+      <p class="hint">The controls change the experiment you choose here, or the one you touch.</p>
+      <label class="check"><input type="checkbox" id="same-scale"> Draw both with the same axes</label>
+    </section>
+
+    <section data-for="drop">
+      <h2>Famous scenes</h2>
+      <div class="examples" data-mode="drop"></div>
+      <h2>Touch the drop to add</h2>
+      <div id="tools" class="segmented" role="group" aria-label="What to add"><button type="button" data-tool="p">20 phages</button><button type="button" data-tool="b">10 bacteria</button><button type="button" data-tool="w">1 white cell</button></div>
+      <div class="pair"><button type="button" id="undo-tap">Undo the last</button><button type="button" id="clear-taps">Remove all</button></div>
+      <button type="button" id="another">Another run, same start</button>
+      <h2>Who is in the drop</h2>
+      {{ slider("drop.bacteria", "Bacteria", 0, 250) }}
+      {{ slider("drop.phages", "Phages", 0, 500) }}
+      {{ slider("drop.cells", "White cells", 0, 12) }}
+      {{ slider("drop.rival", "Rival bacteria, another species", 0, 100) }}
+      <h2>The food</h2>
+      {{ segmented("drop.limit", "What stops the bacteria", [("food", "Food runs out"), ("room", "Only space")]) }}
+      {{ slider("drop.room", "Enough for this many divisions", 40, 450, 5) }}
+      <h2>The phage</h2>
+      {{ picker("drop.phage", "Phage and host", phages) }}
+      <div class="facts phage-facts"></div>
+      {{ slider("drop.burst", "New phages per burst", 2, 4000) }}
+      {{ slider("drop.latency", "Minutes until the burst", 8, 120) }}
+      {{ slider("drop.stick", "How easily it attaches, 1e-9 mL/min", 0, 30, 0.05) }}
+      <h2>The place</h2>
+      {{ segmented("drop.medium", "What the drop is made of", [("liquid", "Liquid"), ("gel", "Gel")]) }}
+      {{ segmented("drop.place", "Where the phages start", [("everywhere", "Phages everywhere"), ("centre", "Phages in the centre")]) }}
+      {{ slider("drop.minutes", "Length, minutes", 20, 480, 5) }}
+      <details class="more"><summary>More options</summary>
+        {{ slider("drop.doubling", "Minutes to divide", 12, 240) }}
+        {{ slider("drop.rival_doubling", "Minutes for a rival to divide", 12, 240) }}
+        {{ slider("drop.mutation", "Resistant mutants, % of divisions", 0, 10, 0.1) }}
+        {{ slider("drop.resistant", "Resistant bacteria at the start", 0, 100) }}
+        {{ slider("drop.appetite", "Appetite of the white cells, 1e-9 mL/min", 0, 40, 0.5) }}
+        {{ check("White cells follow the bacteria", "drop.hunting") }}
+        {{ check("White cells call for help", "drop.backup") }}
+        {{ slider("drop.delay", "Minute when the phages arrive", 0, 480) }}
+        {{ slider("drop.decay", "Phages lost per hour, as a rate", 0, 6, 0.05) }}
+        {{ slider("drop.seed", "Number of the run", 1, 9999) }}
+      </details>
+    </section>
+
+    <section data-for="culture">
+      <h2>Famous experiments</h2>
+      <div class="examples" data-mode="culture"></div>
+      <h2>The flask</h2>
+      {{ slider("culture.glucose", "Sugar supplied, µg/mL", 0.01, 100, 1, True) }}
+      {{ slider("culture.flow", "Flow, volumes per hour", 0, 1.5, 0.01) }}
+      {{ slider("culture.hours", "Length, hours", 5, 1000, 5) }}
+      <h2>Who goes in</h2>
+      {{ slider("culture.bacteria", "Bacteria per mL", 1, 1e9, 1, True) }}
+      {{ slider("culture.phages", "Phages per mL", 1, 1e10, 1, True, True) }}
+      {{ slider("culture.mutation", "Chance of a resistant mutant per division", 1e-10, 1e-2, 1, True, True) }}
+      <h2>The phage</h2>
+      {{ picker("culture.phage", "Phage and host", phages) }}
+      <div class="facts phage-facts"></div>
+      {{ slider("culture.burst", "New phages per burst", 2, 4000) }}
+      {{ slider("culture.latency", "Minutes until the burst", 0, 240) }}
+      {{ slider("culture.stick", "How easily it attaches, 1e-9 mL/min", 0, 30, 0.05) }}
+      <details class="more"><summary>More options</summary>
+        {{ slider("culture.doubling", "Minutes to divide with plenty of food", 12, 600) }}
+        {{ slider("culture.half", "Sugar for half speed, µg/mL", 0.001, 10, 1, True) }}
+        {{ slider("culture.yield", "Bacteria made from 1 µg of sugar", 1e3, 1e8, 1, True) }}
+        {{ slider("culture.cost", "Resistant mutants grow slower, %", 0, 90) }}
+        {{ slider("culture.decay", "Phages lost per hour, as a rate", 0, 6, 0.01) }}
+        {{ slider("culture.start", "Hour when the phages arrive", 0, 500) }}
+        {{ slider("culture.volume", "Volume, mL", 0.1, 10000, 1, True) }}
+      </details>
+    </section>
+
+    <section data-for="rivals">
+      <h2>Famous experiments</h2>
+      <div class="examples" data-mode="rivals"></div>
+      <h2>The flask</h2>
+      {{ slider("rivals.glucose", "Sugar supplied, µg/mL", 0.01, 100, 1, True) }}
+      {{ slider("rivals.flow", "Flow, volumes per hour", 0, 1.5, 0.01) }}
+      {{ slider("rivals.hours", "Length, hours", 5, 2000, 5) }}
+      <h2>Who goes in</h2>
+      {{ slider("rivals.bacteria", "First species per mL", 1, 1e9, 1, True) }}
+      {{ slider("rivals.rival", "Rival species per mL", 1, 1e9, 1, True) }}
+      {{ slider("rivals.phages", "Phages per mL, they only attack the first species", 1, 1e10, 1, True, True) }}
+      <h2>The first species</h2>
+      {{ slider("rivals.doubling", "Minutes to divide with plenty of food", 12, 600) }}
+      {{ slider("rivals.half", "Sugar for half speed, µg/mL", 0.001, 10, 1, True) }}
+      <h2>The rival species</h2>
+      {{ slider("rivals.rival_doubling", "Minutes to divide with plenty of food", 12, 600) }}
+      {{ slider("rivals.rival_half", "Sugar for half speed, µg/mL", 0.001, 10, 1, True) }}
+      <h2>The phage</h2>
+      {{ picker("rivals.phage", "Phage and host", phages) }}
+      <div class="facts phage-facts"></div>
+      <details class="more"><summary>More options</summary>
+        {{ slider("rivals.yield", "Bacteria of the first species from 1 µg of sugar", 1e3, 1e8, 1, True) }}
+        {{ slider("rivals.rival_yield", "Bacteria of the rival from 1 µg of sugar", 1e3, 1e8, 1, True) }}
+        {{ slider("rivals.toxin", "Poison made by the first species, 1e-8 mL per bacterium per hour", 0, 100, 0.5) }}
+        {{ slider("rivals.toxin_back", "Poison made by the rival, 1e-8 mL per bacterium per hour", 0, 100, 0.5) }}
+        {{ slider("rivals.burst", "New phages per burst", 2, 4000) }}
+        {{ slider("rivals.latency", "Minutes until the burst", 0, 240) }}
+        {{ slider("rivals.stick", "How easily it attaches, 1e-9 mL/min", 0, 30, 0.05) }}
+        {{ slider("rivals.decay", "Phages lost per hour, as a rate", 0, 6, 0.01) }}
+        {{ slider("rivals.start", "Hour when the phages arrive", 0, 500) }}
+        {{ slider("rivals.volume", "Volume, mL", 0.1, 10000, 1, True) }}
+      </details>
+    </section>
+
+    <section data-for="body">
+      <h2>Famous studies</h2>
+      <div class="examples" data-mode="body"></div>
+      <h2>The virus</h2>
+      {{ picker("body.virus", "Virus and study", viruses) }}
+      <div id="virus-facts" class="facts"></div>
+      {{ slider("body.days", "Length, days", 1, 2000, 1, True) }}
+      {{ slider("body.dose", "Virus at the first moment", 1e-9, 1e6, 1, True) }}
+      <h2>Treatment</h2>
+      {{ slider("body.blocks", "Share of the virus blocked, %", 0, 100, 1) }}
+      <div data-when="body.blocks>0">
+        {{ slider("body.treat_day", "Day it starts", 0, 300, 0.5) }}
+        {{ segmented("body.blocking", "What the treatment does", [("entry", "Blocks cells being infected"), ("output", "Blocks virus being made")]) }}
+      </div>
+      <h2>Defence</h2>
+      {{ check("Add killer cells that grow while the virus is there", "body.defence") }}
+      <details class="more"><summary>More options</summary>
+        {{ slider("body.target", "Cells the virus can infect at the start", 1, 1e12, 1, True) }}
+        {{ slider("body.infection", "How easily a virus infects a cell", 1e-9, 0.1, 1, True) }}
+        {{ slider("body.eclipse", "Hours before an infected cell sheds virus", 0, 48, 0.5) }}
+        {{ slider("body.death", "Infected cells lost per day, as a rate", 0.01, 50, 0.01, True) }}
+        {{ slider("body.output", "Virus made by one cell per day", 1e-4, 1e6, 1, True) }}
+        {{ slider("body.clearance", "Free virus cleared per day, as a rate", 0.01, 200, 0.01, True) }}
+        {{ slider("body.supply", "New target cells per day", 0, 1e6, 1, True, True) }}
+        {{ slider("body.renewal", "Target cells lost per day, as a rate", 0, 10, 0.001) }}
+      </details>
+    </section>
+
+    <section data-for="infection">
+      <h2>Famous cases</h2>
+      <div class="examples" data-mode="infection"></div>
+      <h2>The patient, a mouse</h2>
+      {{ slider("infection.defence", "White cells, % of normal", 0, 200) }}
+      {{ slider("infection.bacteria", "Bacteria per gram of lung", 1, 1e10, 1, True) }}
+      {{ slider("infection.resistant", "Resistant from the start, %", 0, 100, 0.5) }}
+      <h2>The phage</h2>
+      {{ picker("infection.phage", "Phage and host", phages) }}
+      <div class="facts phage-facts"></div>
+      <h2>The treatment</h2>
+      {{ slider("infection.phages", "Phages per gram, each dose", 1, 1e12, 1, True, True) }}
+      {{ slider("infection.start", "Hours until the first dose", 0, 240) }}
+      {{ slider("infection.doses", "Doses", 1, 8) }}
+      <div data-when="infection.doses>1">{{ slider("infection.every", "Hours between doses", 1, 72) }}</div>
+      {{ slider("infection.hours", "Length, hours", 12, 480, 6) }}
+      <details class="more"><summary>More options</summary>
+        {{ slider("infection.burst", "New phages per burst", 2, 4000) }}
+        {{ slider("infection.stick", "How easily it attaches, 1e-9 mL/min", 0, 30, 0.05) }}
+        {{ slider("infection.latency", "Minutes until the burst", 0, 240) }}
+        {{ slider("infection.decay", "Phages lost per hour, as a rate", 0, 6, 0.01) }}
+        {{ slider("infection.mutation", "Chance of a resistant mutant per division", 1e-10, 1e-2, 1, True, True) }}
+        {{ slider("infection.cost", "Resistant mutants grow slower, %", 0, 90) }}
+        {{ slider("infection.doubling", "Minutes to divide", 12, 600) }}
+        {{ check("Phages get in each other's way", "infection.crowding") }}
+      </details>
+    </section>
+
+    <section>
+      <h2>Display</h2>
+      <div class="only-curves">{{ segmented("look.scale", "Vertical axis", [("log", "Logarithmic"), ("linear", "Linear")]) }}</div>
+      <div class="only-drop">{{ check("Show what the equations predict", "look.theory") }}</div>
+      <button type="button" id="reset-values">Back to the starting values</button>
+    </section>
+
+    <section>
+      <h2>My experiments</h2>
+      <div class="copy-row"><input type="text" id="save-name" maxlength="60" aria-label="Name of the experiment" placeholder="Name"><button type="button" id="save">Save</button></div>
+      <p class="hint" id="save-note"></p>
+      <ul id="saved"></ul>
+      <p class="hint">Saved in this browser only.</p>
+    </section>
+
+    <section id="keys">
+      <h2>Keyboard</h2>
+      <dl>
+        <dt><kbd>Space</kbd></dt><dd>Start, pause or go on</dd>
+        <dt><kbd>R</kbd></dt><dd>Reset: clear the run, keep the settings</dd>
+        <dt><kbd>L</kbd></dt><dd>Magnifier. The wheel changes its power</dd>
+        <dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>One step back or forward. With <kbd>Shift</kbd>, ten</dd>
+        <dt><kbd>Home</kbd> <kbd>End</kbd></dt><dd>First or last moment</dd>
+        <dt><kbd>M</kbd></dt><dd>Mark this moment for the PDF</dd>
+        <dt><kbd>F</kbd></dt><dd>Only the simulation, on the full screen</dd>
+        <dt><kbd>C</kbd> <kbd>I</kbd> <kbd>P</kbd></dt><dd>Controls, info and plots</dd>
+      </dl>
+    </section>
+  </aside>
+
+  <aside class="reading" data-panel="explain" aria-label="Info">
+    <button type="button" id="info-close">Close</button>
+    <div id="lesson" aria-live="polite"></div>
+    <div id="versus-table"></div>
+    <div id="explanation"></div>
+  </aside>
+</main>
+
+<div id="agent-note" role="status" hidden><b>Agent</b><span></span></div>
+
+<dialog id="share-dialog" aria-label="Share">
+  <div class="dialog-head"><h2>Share this experiment</h2><button type="button" class="close">Close</button></div>
+  <div id="share-ready">
+    <p>Scan the code with a phone on the same Wi-Fi, or send the link. It opens exactly what you see.</p>
+    <figure class="code"><img id="share-code" alt="QR code of the link" width="220" height="220"></figure>
+    <div class="copy-row"><input id="share-link" readonly aria-label="Link"><button type="button" id="share-copy" class="primary">Copy</button></div>
+    <p class="hint" id="share-name-note">This link uses the name of your computer. If a phone does not open it, write the IPv4 address below.</p>
+  </div>
+  <p id="share-searching" class="hint" role="status">Looking for the address of this computer</p>
+  <details class="more" id="share-help"><summary>The phone does not open it</summary>
+    <ul class="tools">
+      <li>Both devices must use the same Wi-Fi, not a guest network or mobile data.</li>
+      <li>If Windows asks, allow Docker or Python on private networks.</li>
+      <li>This program must keep running on this computer.</li>
+      <li>If the link does not start with the IPv4 address of your Wi-Fi, write that address below.</li>
+    </ul>
+  </details>
+  <div id="share-address">
+    <p id="share-missing">One number is missing: the address of this computer, which Docker hides from the page. Write it once and the code appears.</p>
+    <label for="share-host">IPv4 address of this computer</label>
+    <div class="copy-row"><input id="share-host" type="text" inputmode="decimal" placeholder="192.168.1.20" autocomplete="off" spellcheck="false"><button type="button" id="share-use">Use it</button></div>
+    <p class="hint">In Windows: Settings, Network and internet, Wi-Fi, properties of your network, IPv4 address. You only do this once.</p>
+    <p class="hint" id="share-check" role="status"></p>
+  </div>
+  <p class="notice">Anyone on this network can open the page while the program runs. There is no password, but they can only look and compute.</p>
+</dialog>
+
+<dialog id="export-dialog" aria-label="Export">
+  <div class="dialog-head"><h2>Export this experiment</h2><button type="button" class="close">Close</button></div>
+  <p class="hint" id="export-what"></p>
+  <form id="pdf-form">
+    <h3>PDF report</h3>
+    <p>Pictures of the run with the counts at each moment, the curve, the results, every setting and the explanation.</p>
+    <label class="check"><input type="checkbox" name="three" checked> Start, middle and end</label>
+    <label class="check"><input type="checkbox" name="now"> <span id="pdf-now">This moment</span></label>
+    <label class="check"><input type="checkbox" name="marked"> <span id="pdf-marked">My marked moments</span></label>
+    <ul id="mark-list" aria-label="Marked moments"></ul>
+    <button type="submit" id="export-pdf" class="primary">Create the PDF</button>
+  </form>
+  <h3>Other formats</h3>
+  <div class="choices">
+    <button type="button" id="export-png"><b>PNG</b><small>The picture at this moment, enlarged</small></button>
+    <button type="button" id="export-csv"><b>CSV</b><small>All the numbers, for Excel or Python</small></button>
+    <button type="button" id="export-video"><b>Video</b><small>The whole drop in 16 seconds</small></button>
+  </div>
+  <p class="notice" id="export-problem" role="alert"></p>
+</dialog>
+
+<dialog id="agents-dialog" aria-label="Agents">
+  <div class="dialog-head"><h2>Let an AI agent use the lab</h2><button type="button" class="close">Close</button></div>
+  <p>This project includes an MCP server, the standard way to give tools to an agent. Connect it and ask, for example: “how late can the phages arrive and still save a mouse with half the white cells?” The agent runs the same engine, reads the numbers and moves this page.</p>
+  <p>It runs on this computer, needs no API key, and can only read and compute. It has no access to your files.</p>
+  <h3>Claude Code</h3>
+  <div class="copy-block"><pre id="code-command">claude mcp add phage-immune-lab -- docker exec -i phage-immune-lab python -m agent</pre><button type="button" data-copy="code-command">Copy</button></div>
+  <h3>Claude Desktop</h3>
+  <p class="hint">Settings, Developer, Edit Config. Save, quit Claude fully and open it again.</p>
+  <div class="copy-block"><pre id="desktop-config">{
+  "mcpServers": {
+    "phage-immune-lab": {
+      "command": "docker",
+      "args": ["exec", "-i", "phage-immune-lab", "python", "-m", "agent"]
+    }
+  }
+}</pre><button type="button" data-copy="desktop-config">Copy</button></div>
+  <p class="hint">Both need the Docker container of this project running. The README has the version without Docker.</p>
+  <h3>What it can do</h3>
+  <ul class="tools">
+    <li><code>run_drop</code> bacteria, phages and white cells one by one</li>
+    <li><code>run_flask</code> a closed flask or a chemostat</li>
+    <li><code>run_infection</code> an infected lung with or without treatment</li>
+    <li><code>map_endings</code> hundreds of runs across two settings</li>
+    <li><code>change_experiment</code> any setting of the last experiment</li>
+    <li><code>export_image</code> a picture inside the chat</li>
+  </ul>
+  <label class="check"><input type="checkbox" id="follow" checked> Follow the agent: this page shows what it runs</label>
+  <p class="hint" id="agent-last"></p>
+</dialog>
+
+<dialog id="accuracy-dialog" aria-label="Accuracy">
+  <div class="dialog-head"><h2>Accuracy, measured now</h2><button type="button" class="close">Close</button></div>
+  <p>The engine recomputes these checks when the server first gets the request.</p>
+  <div class="scroller"><table id="checks"><thead><tr><th>Part</th><th>Check</th><th>Error</th><th>Limit</th><th>Result</th></tr></thead><tbody></tbody></table></div>
+</dialog>
+
+<script type="application/json" id="boot">{{ boot | tojson }}</script>
+<script src="{{ url_for('static', filename='vendor/katex/katex.min.js') }}"></script>
+<script type="module" src="{{ url_for('static', filename='js/main.js') }}"></script>
+</body>
+</html>
