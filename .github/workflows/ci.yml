@@ -23,6 +23,7 @@ jobs:
 
   web:
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
@@ -35,7 +36,15 @@ jobs:
       - run: ruff check .
       - run: ruff format --check .
       - run: pip install ./engine
-      - run: pytest
+      - name: pytest
+        shell: bash
+        run: pytest --tb=short 2>&1 | tee pytest.log
+      - name: Show why pytest failed
+        if: failure() && hashFiles('pytest.log') != ''
+        shell: bash
+        run: |
+          report=$(tail -n 45 pytest.log | tr -d '\r' | cut -c1-300 | tail -c 3500 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+          echo "::error title=pytest::$report"
 
   docker:
     runs-on: ubuntu-latest
