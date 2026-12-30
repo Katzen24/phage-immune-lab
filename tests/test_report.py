@@ -87,7 +87,7 @@ def test_the_report_follows_the_display_settings(client: FlaskClient, look: str)
 
 
 def test_the_counts_come_from_the_run_and_not_from_the_page(client: FlaskClient) -> None:
-    link = "mode=drop&seed=4"
+    link = "mode=drop&phages=8&seed=4"
     found = views.arrays(views.run(views.view_from_link(link)))
     words = words_of(pages_of(client, order_for(link)))
     assert f"Lysed {round(found['lysed'][-1])}" in words
@@ -105,7 +105,7 @@ def test_every_picture_is_in_the_report(client: FlaskClient) -> None:
 
 def test_the_warning_goes_into_the_report(client: FlaskClient) -> None:
     assert "Read this result with caution" in words_of(pages_of(client, order_for("mode=body")))
-    assert "This result is probably wrong" in words_of(pages_of(client, order_for("mode=drop&stick=30")))
+    assert "This result is probably wrong" in words_of(pages_of(client, order_for("mode=drop&phages=8&stick=30")))
 
 
 @pytest.mark.parametrize(

@@ -1,6 +1,6 @@
 import { AgentFeed } from "./agent.js";
 import { getJson } from "./api.js";
-import { defaults, mostTaps, tapLimits } from "./boot.js";
+import { defaults, field, mostTaps, tapLimits } from "./boot.js";
 import { Controls } from "./controls.js";
 import { comparison, explain } from "./explain.js";
 import { prepareExport } from "./export.js";
@@ -9,16 +9,15 @@ import { Layout, listenToKeys } from "./layout.js";
 import { Lessons } from "./lessons.js";
 import { calm, Pane, viewTitle } from "./pane.js";
 import { Saved } from "./saved.js";
-import { prepareShare } from "./share.js";
 import { applyLink, hashOf, readHash, readTaps, tidy, viewParams, writeTaps } from "./state.js";
 
 const byId = (id) => document.getElementById(id);
-const layout = new Layout();
+const layout = new Layout({ onReset: () => prepareAll() });
 const app = { ...readHash(location.hash), active: 0, learning: false, tool: "p", lens: false };
 const panes = [];
 const current = () => app.states[app.active];
 const shownPanes = () => panes.slice(0, app.compare ? 2 : 1);
-const currentHash = () => hashOf(app.states, app.compare, app.sameScale);
+const currentHash = () => hashOf(app.states, app.compare);
 
 function transport({ playing, share }) {
   for (const pane of shownPanes()) {
@@ -29,14 +28,9 @@ function transport({ playing, share }) {
 
 function addPane() {
   panes.push(
-    new Pane(byId("viewports"), byId("plots"), {
+    new Pane(byId("viewports"), {
       onActivate: (chosen) => activate(panes.indexOf(chosen)),
       onTap: tap,
-      onPick: (chosen, picked) => {
-        activate(panes.indexOf(chosen));
-        edit((state) => Object.assign(state[state.mode], picked));
-        start();
-      },
       onChange: loaded,
       onTransport: transport,
       onSpeed: (speed) => relook((state) => (state.look.speed = speed)),
@@ -61,6 +55,7 @@ function setLens(on) {
 const toggleLens = () => setLens(!app.lens);
 
 function prepareAll() {
+  layout.setup();
   sync();
   panes.forEach((pane, index) => pane.prepare(app.states[index]));
   document.body.dataset.busy = "false";
@@ -71,7 +66,10 @@ function prepareAll() {
 async function start() {
   const visible = shownPanes();
   await Promise.all(visible.map((_, index) => load(index)));
-  if (visible.every((pane) => pane.result)) transport({ playing: !calm, share: opening() });
+  if (visible.every((pane) => pane.result)) {
+    layout.run();
+    transport({ playing: !calm, share: opening() });
+  }
   sync();
 }
 
@@ -107,14 +105,13 @@ function sync() {
   for (const button of document.querySelectorAll("#tools button")) button.setAttribute("aria-pressed", button.dataset.tool === app.tool);
   panes.forEach((pane, index) => {
     const visible = index === 0 || app.compare;
-    pane.box.hidden = pane.plots.hidden = !visible;
+    pane.box.hidden = !visible;
     pane.box.classList.toggle("active", app.compare && index === app.active);
   });
   byId("versus").hidden = !app.compare;
-  byId("same-scale").checked = app.sameScale;
   panes.forEach((pane, index) => pane.markStale(app.states[index]));
-  if (layout.kind !== (state.mode === "drop" ? "drop" : "curves")) layout.fit(state.mode);
-  byId("export").disabled = !panes[app.active]?.result;
+  byId("export").disabled = byId("run-export").disabled = !panes[app.active]?.result;
+  byId("run-title").textContent = viewTitle(current());
   controls.sync();
   history.replaceState(null, "", `#${currentHash()}`);
 }
@@ -141,24 +138,9 @@ function relook(change) {
   change(current());
   sync();
   panes.forEach((pane, index) => pane.relook(app.states[index].look));
-  matchScales();
-}
-
-function matchScales() {
-  const visible = shownPanes();
-  const ready = visible.every((pane) => pane.result && pane.mode === pane.state?.mode);
-  const comparable = app.compare && ready && visible[0].mode === visible[1].mode && visible[0].mode !== "drop";
-  byId("same-scale").disabled = !comparable;
-  const shared = comparable && app.sameScale ? { peak: Math.max(...visible.map((pane) => pane.peak)), hours: Math.max(...visible.map((pane) => pane.hours)) } : null;
-  for (const pane of visible) {
-    if (!pane.result || pane.mode !== pane.state?.mode || pane.mode === "drop") continue;
-    if (pane.mode === "body") pane.showBody(shared);
-    else pane.showCurves(shared);
-  }
 }
 
 function loaded() {
-  matchScales();
   describe();
   if (shownPanes().every((pane) => pane.box.dataset.busy === "false")) document.body.dataset.busy = "false";
 }
@@ -171,9 +153,9 @@ function describe() {
 }
 
 function setCompare(on) {
-  if (on && !app.compare) applyLink(app.states[1], hashOf([app.states[0]], false, true));
+  if (on && !app.compare) applyLink(app.states[1], hashOf([app.states[0]], false));
   if (!on) {
-    if (app.active === 1) applyLink(app.states[0], hashOf([app.states[1]], false, true));
+    if (app.active === 1) applyLink(app.states[0], hashOf([app.states[1]], false));
     app.active = 0;
   }
   app.compare = on;
@@ -190,7 +172,6 @@ function openAll(link) {
   });
   app.compare = saved.compare;
   app.active = 0;
-  app.sameScale = saved.sameScale;
   if (app.compare && panes.length < 2) addPane();
   controls.markExample(link);
   prepareAll();
@@ -204,19 +185,12 @@ function openInActive(link) {
 
 const lookOf = (state) => Object.fromEntries(Object.entries(viewParams(state)).filter(([key]) => key in defaults.look));
 
-function showTab(name) {
-  document.body.dataset.tab = name;
-  for (const button of document.querySelectorAll("#tabs button")) button.setAttribute("aria-selected", button.dataset.tab === name);
-}
-
 function setLearning(on) {
-  if (on && !app.learning) app.infoBefore = layout.isOpen("info");
-  if (on !== app.learning) layout.show("info", on || app.infoBefore);
   app.learning = on;
   document.body.dataset.learning = on;
   byId("learn").setAttribute("aria-pressed", on);
-  if (!on) return;
-  showTab("explain");
+  if (!on) return layout.showTab("view");
+  layout.showTab("info");
   lessons.start(0);
 }
 
@@ -227,7 +201,7 @@ new Saved({
   suggest: () => viewTitle(current()),
   open: openAll,
   compare: (link) => {
-    const only = hashOf([readHash(link).states[0]], false, true);
+    const only = hashOf([readHash(link).states[0]], false);
     if (!app.compare) setCompare(true);
     app.active = 1;
     applyLink(app.states[1], only);
@@ -247,11 +221,6 @@ byId("sides").addEventListener("click", (event) => {
   const button = event.target.closest("button");
   if (button) activate(Number(button.dataset.side));
 });
-byId("same-scale").addEventListener("change", (event) => {
-  app.sameScale = event.target.checked;
-  sync();
-  matchScales();
-});
 byId("tools").addEventListener("click", (event) => {
   const button = event.target.closest("button");
   if (!button) return;
@@ -260,17 +229,25 @@ byId("tools").addEventListener("click", (event) => {
 });
 byId("undo-tap").addEventListener("click", () => edit(({ drop }) => (drop.taps = writeTaps(readTaps(drop.taps).slice(0, -1)))));
 byId("clear-taps").addEventListener("click", () => edit(({ drop }) => (drop.taps = "")));
+byId("add-phages").addEventListener("click", () => {
+  const pane = panes[app.active];
+  const minute = pane.result && !pane.stale ? pane.share * current().drop.minutes : 0;
+  edit(({ drop }) => {
+    const taps = readTaps(drop.taps);
+    const at = Number(Math.min(drop.minutes - 0.5, minute).toFixed(1));
+    if (taps.length < mostTaps) taps.push({ kind: "p", minute: at, x: Math.round(field.width / 2), y: Math.round(field.height / 2), count: Math.min(tapLimits.p, 20) });
+    drop.taps = writeTaps(taps);
+  });
+  const share = pane.share >= 1 ? 0 : pane.share;
+  start().then(() => transport({ playing: !calm, share }));
+});
 byId("another").addEventListener("click", () => {
   edit(({ drop }) => (drop.seed = (drop.seed % 9999) + 1));
   start();
 });
 byId("reset-values").addEventListener("click", () => edit((state) => Object.assign(state[state.mode], defaults[state.mode])));
-byId("info-close").addEventListener("click", () => (app.learning ? setLearning(false) : layout.show("info", false)));
+byId("info-close").addEventListener("click", () => (app.learning ? setLearning(false) : layout.showTab("view")));
 byId("learn").addEventListener("click", () => setLearning(!app.learning));
-byId("tabs").addEventListener("click", (event) => {
-  const button = event.target.closest("button");
-  if (button) showTab(button.dataset.tab);
-});
 for (const button of document.querySelectorAll("dialog .close")) button.addEventListener("click", () => button.closest("dialog").close());
 for (const dialog of document.querySelectorAll("dialog")) {
   dialog.addEventListener("click", (event) => {
@@ -302,7 +279,6 @@ byId("accuracy").addEventListener("click", async () => {
     message(error.message);
   }
 });
-prepareShare(currentHash);
 prepareExport(() => ({ pane: panes[app.active], state: panes[app.active].state }), transport);
 new AgentFeed((link) => {
   if (app.learning) setLearning(false);
@@ -335,9 +311,8 @@ listenToKeys({
   r: () => !panes[0].waiting && prepareAll(),
   l: toggleLens,
   c: () => layout.toggle("left"),
-  i: () => layout.toggle("info"),
-  p: () => layout.toggle("strip"),
-  Escape: () => (layout.focused ? layout.leave() : layout.show("info", app.learning)),
+  i: () => layout.showTab(layout.tab === "info" ? "view" : "info"),
+  Escape: () => (layout.focused ? layout.leave() : layout.showTab("view")),
 });
 
 let before = performance.now();
@@ -356,6 +331,8 @@ function tick(now) {
 
 addPane();
 if (app.compare) addPane();
-showTab("controls");
+byId("run-export").addEventListener("click", () => byId("export").click());
+byId("run-compare").addEventListener("click", () => byId("compare").click());
+byId("run-accuracy").addEventListener("click", () => byId("accuracy").click());
 prepareAll();
 requestAnimationFrame(tick);

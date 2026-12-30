@@ -12,7 +12,7 @@ from urllib.parse import parse_qsl, urlencode
 import phage_engine as engine
 
 from .phages import phage_facts, phage_names, phage_values
-from .viruses import virus_defence, virus_facts, virus_names, virus_values
+from .viruses import virus_defence, virus_facts, virus_kind, virus_names, virus_values
 
 STICKINESS = 60e-9
 SUGAR_HALF = 0.0727
@@ -33,7 +33,7 @@ TAP_LIMITS = {"p": 500, "b": 100, "w": 5}
 DEFAULTS: dict[str, dict] = {
     "drop": {
         "bacteria": 60,
-        "phages": 8,
+        "phages": 0,
         "cells": 2,
         "resistant": 0,
         "rival": 0,
@@ -112,6 +112,23 @@ DEFAULTS: dict[str, dict] = {
         "renewal": 0.0,
         "defence": False,
         "blocking": "output",
+        "basal": 1e3,
+        "seeded": 10.0,
+        "virions": 0.0,
+        "basal_growth": 0.03,
+        "parabasal_growth": 0.39,
+        "upper_growth": 0.78,
+        "basal_factor": 1.5,
+        "parabasal_factor": 2.0,
+        "parabasal_bias": -0.012,
+        "migration": 0.4,
+        "surface_loss": 0.67,
+        "reach": 1e-10,
+        "burst": 1e4,
+        "mucus": 1.18,
+        "killing": 0.0024,
+        "immune_growth": 1e-4,
+        "guards": 1.0,
         "blocks": 0.0,
         "treat_day": 2.0,
         "days": 12,
@@ -155,11 +172,11 @@ CHOICES: dict[str, dict[str, tuple[str, ...]]] = {
 
 RANGES: dict[str, dict[str, tuple[float, float]]] = {
     "drop": {
-        "bacteria": (0, 250),
-        "phages": (0, 500),
-        "cells": (0, 12),
-        "resistant": (0, 100),
-        "rival": (0, 100),
+        "bacteria": (0, 400),
+        "phages": (0, 800),
+        "cells": (0, 19),
+        "resistant": (0, 160),
+        "rival": (0, 160),
         "rival_doubling": (12, 240),
         "doubling": (12, 240),
         "room": (40, 450),
@@ -223,9 +240,26 @@ RANGES: dict[str, dict[str, tuple[float, float]]] = {
         "clearance": (0.01, 200),
         "supply": (0, 1e6),
         "renewal": (0, 10),
+        "basal": (10, 1e6),
+        "seeded": (0, 1e4),
+        "virions": (0, 1e12),
+        "basal_growth": (0, 1),
+        "parabasal_growth": (0.01, 3),
+        "upper_growth": (0, 5),
+        "basal_factor": (1, 10),
+        "parabasal_factor": (1, 10),
+        "parabasal_bias": (-1, -0.0001),
+        "migration": (0.01, 3),
+        "surface_loss": (0.01, 3),
+        "reach": (1e-15, 1e-5),
+        "burst": (1e2, 1e8),
+        "mucus": (0.05, 5),
+        "killing": (0, 0.1),
+        "immune_growth": (0, 0.01),
+        "guards": (0, 1e6),
         "blocks": (0, 100),
-        "treat_day": (0, 300),
-        "days": (1, 2000),
+        "treat_day": (0, 3000),
+        "days": (1, 4000),
     },
     "infection": {
         "bacteria": (1, 1e10),
@@ -446,7 +480,34 @@ def rivals_spec(values: dict) -> dict[str, float]:
     }
 
 
-def body_spec(values: dict) -> dict[str, float]:
+def skin_spec(values: dict) -> dict[str, float]:
+    spec = {
+        "basal": values["basal"],
+        "basal_growth": values["basal_growth"],
+        "parabasal_growth": values["parabasal_growth"],
+        "upper_growth": values["upper_growth"],
+        "basal_factor": values["basal_factor"],
+        "parabasal_factor": values["parabasal_factor"],
+        "basal_bias": 0.0,
+        "parabasal_bias": values["parabasal_bias"],
+        "migration": values["migration"],
+        "shedding": values["surface_loss"],
+        "infection": values["reach"],
+        "burst": values["burst"],
+        "clearance": values["mucus"],
+        "killing": values["killing"],
+        "immune_growth": values["immune_growth"],
+        "immune_start": values["guards"],
+        "extinction": virus_values(values["virus"])["floor"],
+        "start_infected": min(values["seeded"], values["basal"]),
+        "start_virus": values["virions"],
+    }
+    if values["blocks"] > 0:
+        spec |= {"barrier_day": values["treat_day"], "blocks_entry": values["blocks"] / 100}
+    return spec
+
+
+def airway_spec(values: dict) -> dict[str, float]:
     spec = {
         "infection": values["infection"],
         "eclipse": 24 / values["eclipse"] if values["eclipse"] > 0 else 0.0,
@@ -469,6 +530,12 @@ def body_spec(values: dict) -> dict[str, float]:
             "blocks_output": share if values["blocking"] == "output" else 0.0,
         }
     return spec
+
+
+def body_spec(values: dict) -> dict[str, float]:
+    if virus_kind(values["virus"]) == "skin":
+        return skin_spec(values)
+    return airway_spec(values)
 
 
 def infection_spec(values: dict) -> dict[str, float]:
@@ -518,6 +585,8 @@ def solve(mode: str, link: str) -> tuple[dict, bytes]:
     if mode == "drop":
         return engine.drop_film(spec, drop_setup(values), parse_taps(values["taps"]))
     if mode == "body":
+        if virus_kind(values["virus"]) == "skin":
+            return engine.epithelium_course(spec, float(values["days"]), POINTS)
         return engine.body_course(spec, float(values["days"]), POINTS)
     return engine.population(spec, doses(mode, values), float(values["hours"]), POINTS, mode, volume_of(mode, values))
 
@@ -580,6 +649,23 @@ THRESHOLD_NAMES = {
     "winner": "species_with_the_lower_food_need",
 }
 
+SKIN_COLUMNS = (
+    "basal",
+    "parabasal",
+    "differentiated",
+    "surface",
+    "infected_basal",
+    "infected_parabasal",
+    "infected_differentiated",
+    "infected_surface",
+    "virus",
+    "defence",
+    "entered",
+    "grown",
+    "killed",
+    "sloughed",
+)
+
 COLUMNS = {
     "body": ("target", "exposed", "shedding", "virus", "defence", "caught", "died"),
     "rivals": ("susceptible", "infected", "rival", "phages", "nutrient", "lysed", "washed", "poisoned"),
@@ -600,7 +686,37 @@ COLUMNS = {
 }
 
 
+def skin_table(view: View) -> str:
+    found = arrays(run(view))
+    facts = virus_facts(view.values["virus"])
+    virus = facts["virus_unit"].replace(" ", "_")
+    heads = {
+        "basal": "healthy_basal_cells",
+        "parabasal": "healthy_parabasal_cells",
+        "differentiated": "healthy_differentiated_cells",
+        "surface": "healthy_surface_cells",
+        "infected_basal": "infected_basal_cells",
+        "infected_parabasal": "infected_parabasal_cells",
+        "infected_differentiated": "infected_differentiated_cells",
+        "infected_surface": "infected_surface_cells",
+        "virus": f"free_{virus}",
+        "defence": "defence_units",
+        "entered": "cells_infected_by_a_virion",
+        "grown": "infected_cells_born_by_division",
+        "killed": "infected_cells_killed",
+        "sloughed": "infected_surface_cells_shed",
+    }
+    out = io.StringIO()
+    writer = csv.writer(out, lineterminator="\n")
+    writer.writerow(["time_days", *(heads[name] for name in SKIN_COLUMNS)])
+    for row in zip(found["day"], *(found[name] for name in SKIN_COLUMNS), strict=True):
+        writer.writerow([f"{value:.7g}" for value in row])
+    return out.getvalue()
+
+
 def body_table(view: View) -> str:
+    if virus_kind(view.values["virus"]) == "skin":
+        return skin_table(view)
     found = arrays(run(view))
     facts = virus_facts(view.values["virus"])
     cells = facts["cell_unit"].replace(" ", "_").replace("µ", "u")
@@ -641,7 +757,45 @@ def table(view: View) -> str:
     return out.getvalue()
 
 
+def skin_summary(view: View) -> dict:
+    payload = run(view)
+    meta, found = payload[0], arrays(payload)
+    facts = virus_facts(view.values["virus"])
+    infected = [
+        sum(row)
+        for row in zip(
+            found["infected_basal"],
+            found["infected_parabasal"],
+            found["infected_differentiated"],
+            found["infected_surface"],
+            strict=True,
+        )
+    ]
+    numbers = {
+        "virus": facts["name"],
+        "cell_unit": facts["cell_unit"],
+        "virus_unit": facts["virus_unit"],
+        "most_virions": meta["peak"],
+        "day_of_the_peak": meta["peak_day"],
+        "virus_gone_after_days": meta["cleared_at"],
+        "most_virions_made_per_day": meta["virions_per_day"],
+        "most_infected_cells": max(infected),
+        "infected_cells_at_the_end": infected[-1],
+        "share_of_basal_cells_infected_at_the_end": meta["basal_share"],
+        "cells_ever_infected": meta["caught"],
+        "infected_cells_killed": found["killed"][-1],
+        "infected_cells_shed_from_the_surface": found["sloughed"][-1],
+    }
+    return {key: shorten(value) for key, value in numbers.items()} | {
+        "source": facts["source"],
+        "known_gaps": facts["gaps"],
+        "warning": warning(view),
+    }
+
+
 def body_summary(view: View) -> dict:
+    if virus_kind(view.values["virus"]) == "skin":
+        return skin_summary(view)
     payload = run(view)
     meta, found = payload[0], arrays(payload)
     facts = virus_facts(view.values["virus"])

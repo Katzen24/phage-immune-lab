@@ -25,7 +25,7 @@ const NAMES = { drop: "drop", culture: "flask", rivals: "rivals", infection: "in
 const fileName = (state) => NAMES[state.mode];
 
 async function createPdf(pane, wanted) {
-  const address = `${location.origin}/#${hashOf([pane.state], false, true)}`;
+  const address = `${location.origin}/#${hashOf([pane.state], false)}`;
   const order = await reportOrder(pane, wanted, address);
   const response = await fetch("api/report.pdf", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(order) });
   if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error ?? `The server answered ${response.status}`);

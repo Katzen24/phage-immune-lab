@@ -1,5 +1,6 @@
 use crate::body::Body;
 use crate::drop::VOLUME_ML;
+use crate::epithelium::Epithelium;
 use crate::model::Model;
 use crate::theory::diffusion_limit;
 
@@ -105,6 +106,32 @@ pub fn assess_body(body: &Body, target: f64, days: f64) -> Verdict {
     if body.treatment.is_some_and(|t| t.blocks_entry > 0.0 || t.blocks_output > 0.0) {
         let drug = "Treatment here is one fixed share of the virus blocked from a chosen day. Real drugs rise and fall in the blood and meet resistant virus.";
         add(Level::Caution, drug.into());
+    }
+    verdict
+}
+
+pub fn assess_epithelium(tissue: &Epithelium, days: f64, cleared: bool) -> Verdict {
+    let mut verdict = Verdict { level: Level::Ok, reasons: vec![] };
+    let mut add = |level: Level, reason: String| {
+        verdict.level = verdict.level.max(level);
+        verdict.reasons.push(reason);
+    };
+    let source = "The layers, the rates and the burst size come from a published model of infected skin and mucosa. This is a teaching model of that paper and cannot guide any medical decision.";
+    add(Level::Caution, source.into());
+    let guess = "The immune response is one number growing on the infected basal cells. The paper calibrated it; it was not measured in patients.";
+    add(Level::Caution, guess.into());
+    if !cleared && days >= 365.0 {
+        let long = "The infection is still here at the end of the run. Real infections of this kind are watched for years, and most clear.";
+        add(Level::Caution, long.into());
+    }
+    if tissue.killing <= 0.0 {
+        let never = "With no killing the infection can never end: this run shows what happens when the immune response never finds it.";
+        add(Level::Caution, never.into());
+    }
+    if tissue.barrier.is_some_and(|barrier| barrier.blocks_entry > 0.0) {
+        let shield =
+            "Blocking is one fixed share of virions kept out from a chosen day. No vaccine or drug was modelled.";
+        add(Level::Caution, shield.into());
     }
     verdict
 }

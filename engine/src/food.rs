@@ -3,9 +3,11 @@ use std::sync::OnceLock;
 
 use crate::drop::{DEPTH, HEIGHT, WIDTH};
 
-pub const COLUMNS: usize = 40;
-pub const ROWS: usize = 28;
+pub const COLUMNS: usize = 64;
+pub const ROWS: usize = 40;
 pub const DIFFUSION: f64 = 600.0 * 3600.0;
+const WIDE: usize = 2 * COLUMNS;
+const TALL: usize = 2 * ROWS;
 const CELL_ML: f64 = WIDTH * HEIGHT * DEPTH * 1e-12 / (COLUMNS * ROWS) as f64;
 
 #[derive(Clone, Copy, Debug)]
@@ -35,16 +37,16 @@ impl Default for FoodMap {
 
 impl FoodMap {
     pub fn new() -> Self {
-        let mut response = vec![0.0; COLUMNS * ROWS];
+        let mut response = vec![0.0; WIDE * TALL];
         for (place, value) in response.iter_mut().enumerate() {
-            let (x, y) = ((place % COLUMNS) as f64 / COLUMNS as f64, (place / COLUMNS) as f64 / ROWS as f64);
-            for wave in 1..COLUMNS * ROWS {
-                let (across, down) = (wave % COLUMNS, wave / COLUMNS);
-                let kx = TAU * signed(across, COLUMNS) / WIDTH;
-                let ky = TAU * signed(down, ROWS) / HEIGHT;
+            let (x, y) = ((place % WIDE) as f64 / WIDE as f64, (place / WIDE) as f64 / TALL as f64);
+            for wave in 1..WIDE * TALL {
+                let (across, down) = (wave % WIDE, wave / WIDE);
+                let kx = TAU * signed(across, WIDE) / (2.0 * WIDTH);
+                let ky = TAU * signed(down, TALL) / (2.0 * HEIGHT);
                 *value += (TAU * (across as f64 * x + down as f64 * y)).cos() / (DIFFUSION * (kx * kx + ky * ky));
             }
-            *value /= (COLUMNS * ROWS) as f64;
+            *value /= (WIDE * TALL) as f64;
         }
         Self { response }
     }
@@ -58,12 +60,16 @@ impl FoodMap {
         let mut food = vec![0.0; COLUMNS * ROWS];
         for (source, &eaten) in uptake.iter().enumerate().filter(|(_, eaten)| **eaten > 0.0) {
             let (column, row) = (source % COLUMNS, source / COLUMNS);
-            for (line, cells) in food.chunks_exact_mut(COLUMNS).enumerate() {
-                let start = (line + ROWS - row) % ROWS * COLUMNS;
-                let response = &self.response[start..start + COLUMNS];
-                let (left, right) = cells.split_at_mut(column);
-                right.iter_mut().zip(response).for_each(|(cell, share)| *cell -= eaten * share);
-                left.iter_mut().zip(&response[COLUMNS - column..]).for_each(|(cell, share)| *cell -= eaten * share);
+            for across in [column, WIDE - 1 - column] {
+                for down in [row, TALL - 1 - row] {
+                    for (line, cells) in food.chunks_exact_mut(COLUMNS).enumerate() {
+                        let start = (line + TALL - down) % TALL * WIDE;
+                        let response = &self.response[start..start + WIDE];
+                        for (step, cell) in cells.iter_mut().enumerate() {
+                            *cell -= eaten * response[(step + WIDE - across) % WIDE];
+                        }
+                    }
+                }
             }
         }
         food
@@ -76,8 +82,8 @@ impl FoodMap {
             let (left, top) = (x.floor(), y.floor());
             for (dx, across) in [(0.0, 1.0 - (x - left)), (1.0, x - left)] {
                 for (dy, down) in [(0.0, 1.0 - (y - top)), (1.0, y - top)] {
-                    let column = (left + dx).rem_euclid(COLUMNS as f64) as usize % COLUMNS;
-                    let row = (top + dy).rem_euclid(ROWS as f64) as usize % ROWS;
+                    let column = (left + dx).clamp(0.0, COLUMNS as f64 - 1.0) as usize;
+                    let row = (top + dy).clamp(0.0, ROWS as f64 - 1.0) as usize;
                     uptake[row * COLUMNS + column] += eater.uptake * across * down / CELL_ML;
                 }
             }

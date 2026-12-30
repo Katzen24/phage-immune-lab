@@ -9,12 +9,25 @@ const VALUES_PER_LINE = 3;
 const PADDING = 6;
 const ORDER = ["susceptible", "infected", "resistant", "rival", "phages", "immune"];
 const BODY_ORDER = ["target", "exposed", "shedding", "virus", "defence"];
+const SKIN_ORDER = [
+  "basal",
+  "parabasal",
+  "differentiated",
+  "surface",
+  "infected_basal",
+  "infected_parabasal",
+  "infected_differentiated",
+  "infected_surface",
+  "virus",
+  "defence",
+];
 const TALLIES = {
   drop: [["divided", "Divisions so far"], ["lysed", "Burst so far"], ["eaten", "Eaten so far"]],
   culture: [["lysed", "Burst so far"], ["washed", "Washed out so far"]],
   rivals: [["lysed", "Burst so far"], ["washed", "Washed out so far"]],
   infection: [["lysed", "Burst so far"], ["eaten", "Eaten so far"]],
   body: [["caught", "Cells infected so far"], ["died", "Infected cells dead so far"]],
+  skin: [["entered", "Cells infected so far"], ["killed", "Infected cells killed so far"], ["sloughed", "Infected cells shed so far"]],
 };
 const TAPS = { p: "phages", b: "bacteria", w: "white cells" };
 
@@ -50,14 +63,17 @@ function settingOf(node, state) {
 function settingsOf(state) {
   const groups = [];
   for (const node of document.querySelectorAll(`section[data-for="${state.mode}"] :is(h2, .more > summary, .slider, [data-bind])`)) {
-    if (node.matches("h2, summary")) groups.push({ name: node.textContent, rows: [] });
-    else if (!node.closest("[data-when][hidden]")) groups.at(-1).rows.push(settingOf(node, state));
+    if (node.matches("h2, summary")) groups.push({ name: node.textContent, rows: [], hidden: Boolean(node.closest("[hidden]")) });
+    else if (!node.closest("[hidden]")) groups.at(-1).rows.push(settingOf(node, state));
+  }
+  if (state.mode === "drop" && state.drop.phages > 0) {
+    groups.push({ name: "Phages at the start", rows: [["Phages in the drop before the first minute", readable(state.drop.phages)]] });
   }
   if (state.mode === "drop") {
     const rows = readTaps(state.drop.taps).map(({ kind, minute, x, y, count }) => [`Minute ${minute}, at ${x} and ${y} µm`, `${count} ${TAPS[kind]}`]);
     groups.push({ name: "Added by hand", rows });
   }
-  return groups.filter(({ rows }) => rows.length);
+  return groups.filter(({ rows, hidden }) => rows.length && !hidden).map(({ name, rows }) => ({ name, rows }));
 }
 
 async function drawMaths(tex) {
@@ -114,18 +130,19 @@ export async function reportOrder(pane, wanted, address) {
   for (const tex of [...equations.map(inDisplay), ...lines]) pictures.push(await drawMaths(tex));
   const present = (names) => names.filter((name) => arrays[name]?.some((value) => value > 0));
   const entry = (name) => ({ name, colour: KINDS[name].colour, label: mode === "rivals" && name === "susceptible" ? "First species" : KINDS[name].name });
-  const counts = present(mode === "body" ? BODY_ORDER : ORDER.filter((name) => !(mode === "culture" && name === "immune"))).map(entry);
+  const skin = mode === "body" && (viruses[state.body.virus] ?? {}).kind === "skin";
+  const counts = present(mode === "body" ? (skin ? SKIN_ORDER : BODY_ORDER) : ORDER.filter((name) => !(mode === "culture" && name === "immune"))).map(entry);
   const drawn = mode === "drop" ? [{ name: "total", colour: "#1b2433", label: "All bacteria" }, ...present(["infected", "resistant", "rival"]).map(entry)] : counts;
   const thinned = mode === "drop" && meta.thinning > 1 ? ` Only 1 phage in ${meta.thinning} is drawn.` : "";
   return {
     link: address.split("#")[1] ?? "",
     address,
     unit: { drop: "bacteria in the drop", infection: "per gram of lung", body: `cells, and virus in ${viruses[state.body.virus]?.virus_unit ?? "its own unit"}` }[mode] ?? "per mL",
-    caption: mode === "drop" ? `Each picture is the whole drop, ${field.width} by ${field.height} µm and ${field.depth} µm deep. The violet background is the food. Phages are drawn larger than they are.${thinned}` : pane.captionText(),
+    caption: mode === "drop" ? `Each picture is the whole drop, ${field.width} by ${field.height} µm and ${field.depth} µm deep, closed by walls on the four sides. The violet background is the food. Phages are drawn larger than they are.${thinned}` : pane.captionText(),
     moments: momentsOf(pane, wanted).map((moment) => ({ ...moment, picture: pane.still(moment.share).toDataURL("image/jpeg", QUALITY) })),
     curve: drawn,
     counts,
-    tallies: TALLIES[mode].filter(([name]) => present([name]).length).map(([name, label]) => ({ name, label, colour: "#5c6980" })),
+    tallies: TALLIES[skin ? "skin" : mode].filter(([name]) => present([name]).length).map(([name, label]) => ({ name, label, colour: "#5c6980" })),
     settings: settingsOf(state),
     run: { ...told, equations: pictures, sources: [...told.sources, ...phageSource(state)] },
   };

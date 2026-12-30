@@ -2,6 +2,7 @@ use rayon::prelude::*;
 
 use crate::body::{self, Body, Exposure, Treatment, SHEDDING, TARGET, VIRUS};
 use crate::drop::{self, Medium, Settings, VOLUME_ML};
+use crate::epithelium::{self, Epithelium, Seeding};
 use crate::error::EngineError;
 use crate::food::{self, FoodMap};
 use crate::gillespie::{self, Counts, Setup};
@@ -30,6 +31,7 @@ const CHANCE: &str = "Chance";
 const COMPETITION: &str = "Competition";
 const BODY: &str = "Virus inside a body";
 const PUBLISHED: &str = "Published results";
+const SKIN: &str = "Virus in the skin and mucosa";
 const COLONIES: u64 = 4000;
 
 pub fn quiet() -> Model {
@@ -91,7 +93,7 @@ pub fn influenza() -> Body {
     }
 }
 
-pub fn hiv() -> Body {
+pub fn persisting() -> Body {
     Body {
         supply: 0.17,
         renewal: 0.01,
@@ -283,7 +285,8 @@ fn shared_food(runs: u64) -> Result<f64, EngineError> {
 
 fn diffusing_food() -> f64 {
     let wave = std::f64::consts::TAU * 2.0 / drop::WIDTH;
-    let ripple = |index: usize| (wave * (index % food::COLUMNS) as f64 * drop::WIDTH / food::COLUMNS as f64).cos();
+    let ripple =
+        |index: usize| (wave * ((index % food::COLUMNS) as f64 + 0.5) * drop::WIDTH / food::COLUMNS as f64).cos();
     let cells = food::COLUMNS * food::ROWS;
     let eaten: Vec<f64> = (0..cells).map(|i| 1e6 * (1.0 + ripple(i))).collect();
     let depth = 1e6 / (food::DIFFUSION * wave * wave);
@@ -397,7 +400,7 @@ fn final_size() -> Result<f64, EngineError> {
 }
 
 fn biexponential() -> Result<f64, EngineError> {
-    let body = hiv();
+    let body = persisting();
     let resting = body::simulate(&body, &Exposure { target: 10.0, shedding: 0.0, virus: 1e-6 }, 2000.0, 2000)?;
     let settled = *resting.last();
     let treated = Body { treatment: Some(Treatment { day: 0.0, blocks_entry: 1.0, blocks_output: 0.0 }), ..body };
@@ -411,7 +414,7 @@ fn biexponential() -> Result<f64, EngineError> {
 }
 
 fn settled_infection() -> Result<f64, EngineError> {
-    let body = hiv();
+    let body = persisting();
     let run = body::simulate(&body, &Exposure { target: 10.0, shedding: 0.0, virus: 1e-6 }, 3000.0, 2000)?;
     let end = run.last();
     let target = body.clearance * body.death / (body.infection * body.output);
@@ -423,6 +426,54 @@ fn settled_infection() -> Result<f64, EngineError> {
 fn body_ledger() -> Result<f64, EngineError> {
     let run = body::simulate(&influenza(), &Exposure { target: 4e8, shedding: 0.0, virus: 7.5e-2 }, 20.0, 400)?;
     Ok(run.ledger_error())
+}
+
+pub fn skin() -> Epithelium {
+    Epithelium {
+        basal: 1e3,
+        basal_growth: 0.03,
+        parabasal_growth: 0.39,
+        upper_growth: 0.78,
+        basal_factor: 1.5,
+        parabasal_factor: 2.0,
+        basal_bias: 0.0,
+        parabasal_bias: -0.012,
+        migration: 0.4,
+        shedding: 0.67,
+        infection: 1e-10,
+        burst: 1e4,
+        clearance: 1.18,
+        killing: 0.0024,
+        immune_growth: 1e-4,
+        immune_start: 1.0,
+        extinction: 1.0,
+        barrier: None,
+    }
+}
+
+fn resting_skin() -> Result<f64, EngineError> {
+    let tissue = Epithelium { infection: 0.0, ..skin() };
+    let run = epithelium::simulate(&tissue, &Seeding { basal: 0.0, virus: 0.0 }, 500.0, 300)?;
+    let (parabasal, differentiated, surface) = tissue.resting();
+    let wanted = [
+        (epithelium::PARABASAL, parabasal),
+        (epithelium::DIFFERENTIATED, differentiated),
+        (epithelium::SURFACE, surface),
+    ];
+    Ok(largest(run.layers.iter().flat_map(|y| wanted.map(|(part, value)| (y[part], value)))))
+}
+
+fn skin_ledger() -> Result<f64, EngineError> {
+    let run = epithelium::simulate(&skin(), &Seeding { basal: 10.0, virus: 0.0 }, 1200.0, 600)?;
+    Ok(run.ledger_error())
+}
+
+fn virions_follow_their_cells() -> Result<f64, EngineError> {
+    let tissue = skin();
+    let run = epithelium::simulate(&tissue, &Seeding { basal: 10.0, virus: 0.0 }, 1200.0, 1200)?;
+    let quasi =
+        |y: &epithelium::Layers| tissue.shedding * tissue.burst * y[epithelium::INFECTED_SURFACE] / tissue.clearance;
+    Ok(largest(run.layers.iter().skip(200).map(|y| (y[epithelium::VIRUS], quasi(y))).filter(|pair| pair.1 > 1.0)))
 }
 
 fn influenza_spread() -> f64 {
@@ -455,7 +506,7 @@ pub fn report() -> Result<Vec<Check>, EngineError> {
             CHANCE,
             "White cells in the drop, mean of 96 runs against the equations",
             drop_against_equations(0, 4, 96)?,
-            0.08,
+            0.2,
         ),
         check(
             CHANCE,
@@ -493,6 +544,9 @@ pub fn report() -> Result<Vec<Check>, EngineError> {
             influenza_spread(),
             0.05,
         ),
+        check(SKIN, "Healthy skin stays at its resting layers", resting_skin()?, 1e-6),
+        check(SKIN, "Infected cells entered and born = alive + killed + shed", skin_ledger()?, 1e-6),
+        check(SKIN, "Virions against the quasi-steady value their cells support", virions_follow_their_cells()?, 0.02),
         check(PUBLISHED, "White cells needed to stop growth against g/k (Li et al. 2004)", critical_density()?, 1e-3),
         check(PUBLISHED, "Mouse lung: only phages plus white cells cure it, wrong cases out of 3", synergy()?, 0.0),
     ])

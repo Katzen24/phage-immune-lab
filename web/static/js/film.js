@@ -15,9 +15,10 @@ const MOST_ZOOM = 14;
 const LENS_POWERS = [2, 40];
 const FOOD_TINT = [126, 104, 226];
 const FOOD_CONTRAST = 0.32;
-const fold = (value, size) => value - size * Math.floor(value / size);
-const nearest = (raw, size) => raw - size * Math.round(raw / size);
-const mix = (from, to, share, size) => from + share * nearest(to - from, size);
+const fold = (value, size) => Math.min(size, Math.max(0, value));
+const nearest = (raw) => raw;
+const mix = (from, to, share) => from + share * (to - from);
+const spin = (from, to, share) => from + share * ((((to - from + Math.PI) % TAU) + TAU) % TAU - Math.PI);
 const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
 const placeX = (place) => ((place & 0xffff) / 65536) * field.width;
 const placeY = (place) => ((place >>> 16) / 65536) * field.height;
@@ -129,8 +130,8 @@ export class Film {
     this.zoom = clamp(this.zoom * factor, 1, MOST_ZOOM);
     if (this.zoom < 1.02) return this.reset();
     const after = this.toField(clientX, clientY);
-    this.centre.x = fold(this.centre.x + nearest(before.x - after.x, field.width), field.width);
-    this.centre.y = fold(this.centre.y + nearest(before.y - after.y, field.height), field.height);
+    this.centre.x = fold(this.centre.x + before.x - after.x, field.width);
+    this.centre.y = fold(this.centre.y + before.y - after.y, field.height);
   }
 
   pan(dx, dy) {
@@ -175,8 +176,8 @@ export class Film {
       let y = placeY(cells[i + 1]);
       const j = next?.found.get(cells[i]);
       if (j !== undefined) {
-        x = mix(x, placeX(next.cells[j + 1]), share, field.width);
-        y = mix(y, placeY(next.cells[j + 1]), share, field.height);
+        x = mix(x, placeX(next.cells[j + 1]), share);
+        y = mix(y, placeY(next.cells[j + 1]), share);
       }
       found.push({ id: cells[i], x, y, look: cells[i + 2], ahead: j === undefined ? undefined : next.cells[j + 2], share });
     }
@@ -206,7 +207,7 @@ export class Film {
         const event = share > 0 ? this.burstOf(next[j], from, to) : null;
         if (event && event.minute <= minute) {
           const flown = (minute - event.minute) / Math.max(1e-6, to - event.minute);
-          add(next[j], mix(event.x, placeX(next[j + 1]), flown, field.width), mix(event.y, placeY(next[j + 1]), flown, field.height));
+          add(next[j], mix(event.x, placeX(next[j + 1]), flown), mix(event.y, placeY(next[j + 1]), flown));
         }
         j += 2;
       }
@@ -215,7 +216,7 @@ export class Film {
       freed(now[i]);
       const [x, y] = [placeX(now[i + 1]), placeY(now[i + 1])];
       if (j < next.length && next[j] === now[i]) {
-        add(now[i], mix(x, placeX(next[j + 1]), share, field.width), mix(y, placeY(next[j + 1]), share, field.height));
+        add(now[i], mix(x, placeX(next[j + 1]), share), mix(y, placeY(next[j + 1]), share));
         j += 2;
         continue;
       }
@@ -223,7 +224,7 @@ export class Film {
       if (!event) add(now[i], x, y);
       else if (event.minute > minute) {
         const near = (minute - from) / Math.max(1e-6, event.minute - from);
-        add(now[i], mix(x, event.x, near, field.width), mix(y, event.y, near, field.height));
+        add(now[i], mix(x, event.x, near), mix(y, event.y, near));
       }
     }
     freed(Infinity);
@@ -264,7 +265,7 @@ export class Film {
       const to = cell.ahead === undefined ? from : ((cell.ahead & 255) / 256) * TAU;
       const eaten = meals.get(cell.id) ?? [];
       eaten.filter(({ since }) => since < SWALLOW_MINUTES).forEach((meal) => swallowed.push({ ...meal, to: cell }));
-      return { ...cell, heading: mix(from, to, cell.share, TAU), meals: eaten.filter(({ since }) => since >= SWALLOW_MINUTES) };
+      return { ...cell, heading: spin(from, to, cell.share), meals: eaten.filter(({ since }) => since >= SWALLOW_MINUTES) };
     });
     const bacteria = [];
     for (const cell of this.cells("bacteria", at)) {
@@ -280,7 +281,7 @@ export class Film {
         id: cell.id,
         x: cell.x,
         y: cell.y,
-        angle: mix(from, to, share, TAU),
+        angle: spin(from, to, share),
         length: (ahead === undefined ? first : first + share * (((ahead >>> 8) & 255) - first)) / 40,
         state,
         progress: state === 1 ? began + share * Math.max(0, ends - began) : 0,
@@ -300,17 +301,10 @@ export class Film {
 
   screen(view, x, y, margin, draw) {
     const { unit, centre, left, top, box } = view;
-    const px = left + nearest(x - centre.x, field.width) * unit;
-    const py = top + nearest(y - centre.y, field.height) * unit;
-    const [stepX, stepY] = [field.width * unit, field.height * unit];
-    for (let i = 0; i < 3; i += 1) {
-      const sx = i ? px + (i === 1 ? -stepX : stepX) : px;
-      if (sx < box[0] - margin || sx > box[2] + margin) continue;
-      for (let j = 0; j < 3; j += 1) {
-        const sy = j ? py + (j === 1 ? -stepY : stepY) : py;
-        if (sy >= box[1] - margin && sy <= box[3] + margin) draw(sx, sy);
-      }
-    }
+    const px = left + (x - centre.x) * unit;
+    const py = top + (y - centre.y) * unit;
+    const inside = px >= box[0] - margin && px <= box[2] + margin && py >= box[1] - margin && py <= box[3] + margin;
+    if (inside) draw(px, py);
   }
 
   tintFood(progress) {
@@ -381,15 +375,10 @@ export class Film {
     const vivid = PHAGE_LONG * unit > 14 * ratio;
     const sprites = vivid ? null : phageSprites(long);
     const [left, top, right, bottom] = [view.box[0] - long, view.box[1] - long, view.box[2] + long, view.box[3] + long];
-    const [stepX, stepY] = [field.width * unit, field.height * unit];
     for (let i = 0; i < phages.length; i += 3) {
       const id = phages[i];
-      let x = view.left + nearest(phages[i + 1] - view.centre.x, field.width) * unit;
-      let y = view.top + nearest(phages[i + 2] - view.centre.y, field.height) * unit;
-      if (x < left && x + stepX < right) x += stepX;
-      else if (x > right && x - stepX > left) x -= stepX;
-      if (y < top && y + stepY < bottom) y += stepY;
-      else if (y > bottom && y - stepY > top) y -= stepY;
+      const x = view.left + (phages[i + 1] - view.centre.x) * unit;
+      const y = view.top + (phages[i + 2] - view.centre.y) * unit;
       if (x < left || x > right || y < top || y > bottom) continue;
       const angle = noise(id) * TAU + 0.6 * Math.sin(0.8 * clock + id);
       if (vivid) drawPhageClose(pen, unit, x, y, angle);
@@ -412,8 +401,8 @@ export class Film {
     }
     for (const { event, since, to } of scene.swallowed) {
       const share = since / SWALLOW_MINUTES;
-      const x = mix(event.x, to.x, share, field.width);
-      const y = mix(event.y, to.y, share, field.height);
+      const x = mix(event.x, to.x, share);
+      const y = mix(event.y, to.y, share);
       pen.globalAlpha = 1 - 0.6 * share;
       this.screen(view, x, y, 4 * unit, (px, py) => drawBacterium(pen, Math.min(unit, 40 * ratio) * (1 - 0.35 * share), { x: px, y: py, angle: event.seed + 2 * share, length: 2.2 }));
       pen.globalAlpha = 1;
@@ -506,7 +495,7 @@ export class Film {
   }
 
   under(scene, { x, y }) {
-    const away = (thing) => Math.hypot(nearest(thing.x - x, field.width), nearest(thing.y - y, field.height));
+    const away = (thing) => Math.hypot(thing.x - x, thing.y - y);
     const cell = scene.bacteria.filter((one) => away(one) < one.length / 2 + 0.3).sort((a, b) => away(a) - away(b))[0];
     if (cell) return { kind: ["susceptible", "infected", "resistant", "rival"][cell.state], progress: cell.progress, inside: phagesInside(cell.progress, this.burst), length: cell.length };
     const eater = scene.immune.find((one) => away(one) < 6);

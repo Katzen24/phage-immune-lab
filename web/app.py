@@ -38,7 +38,7 @@ def example_picture(name: str) -> bytes:
         raise params.BadParameter(f"there is no example called '{name}'")
     view = views.view_from_link(link)
     moment = view.values["minutes"] * 0.36 if view.mode == "drop" else None
-    return picture(view, 176, 132, labels=False, moment=moment)
+    return picture(view, 224, 140, moment=moment)
 
 
 def binary(payload: tuple[dict, bytes]) -> Response:

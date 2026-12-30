@@ -162,10 +162,10 @@ def test_the_rivals_tool_reports_who_wins() -> None:
 
 
 def test_the_virus_tool_always_warns() -> None:
-    [result] = talk(("run_virus", {"virus": "hiv", "days": 200}))
+    [result] = talk(("run_virus", {"virus": "hpv", "days": 200}))
     report = answer(result)
     assert any("medical" in reason for reason in report["warning"]["reasons"])
-    assert report["numbers"]["virus"].startswith("HIV")
+    assert report["numbers"]["virus"].startswith("Human papillomavirus")
     assert report["numbers"]["known_gaps"]
 
 
@@ -182,5 +182,5 @@ def test_the_virus_tool_has_no_map() -> None:
 
 
 def test_a_virus_runs_for_as_long_as_its_paper_followed_it() -> None:
-    [result] = talk(("run_virus", {"virus": "hiv"}))
-    assert "150 days" in answer(result)["experiment"]
+    [result] = talk(("run_virus", {"virus": "hpv"}))
+    assert "1095 days" in answer(result)["experiment"]

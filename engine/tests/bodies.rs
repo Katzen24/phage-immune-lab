@@ -1,5 +1,5 @@
 use phage_engine::body::{simulate, Body, Exposure, Treatment, SHEDDING, TARGET, VIRUS};
-use phage_engine::validation::{hiv, influenza};
+use phage_engine::validation::{influenza, persisting};
 
 const FLU_START: Exposure = Exposure { target: 4e8, shedding: 0.0, virus: 7.5e-2 };
 
@@ -32,7 +32,7 @@ fn blocking_most_of_the_output_lowers_the_peak() {
 
 #[test]
 fn a_long_infection_settles_at_a_set_point() {
-    let run = simulate(&hiv(), &Exposure { target: 10.0, shedding: 0.0, virus: 1e-6 }, 2000.0, 1000).unwrap();
+    let run = simulate(&persisting(), &Exposure { target: 10.0, shedding: 0.0, virus: 1e-6 }, 2000.0, 1000).unwrap();
     let end = run.last();
     let late = run.courses[900][VIRUS];
     assert!((end[VIRUS] - late).abs() / end[VIRUS] < 1e-3, "still moving: {late} to {}", end[VIRUS]);

@@ -1,6 +1,6 @@
 const KEY = "phage-lab-layout";
-const SHORT = 760;
 const byId = (id) => document.getElementById(id);
+const TABS = ["view", "info"];
 
 function remembered() {
   try {
@@ -11,23 +11,50 @@ function remembered() {
 }
 
 export class Layout {
-  constructor() {
-    const { left = "open", strip = window.innerHeight < SHORT ? "closed" : "open", drop = "closed" } = remembered();
-    this.strips = { drop, curves: strip };
+  constructor({ onReset }) {
+    const { left = "open" } = remembered();
+    this.onReset = onReset;
+    this.setup();
     this.show("left", left === "open");
-    this.fit("drop");
-    this.show("info", false);
     byId("left-toggle").addEventListener("click", () => this.toggle("left"));
-    byId("strip-toggle").addEventListener("click", () => this.toggle("strip"));
-    byId("info").addEventListener("click", () => this.toggle("info"));
+    byId("settings-toggle").addEventListener("click", () => this.toggle("left"));
+    byId("info").addEventListener("click", () => this.showTab(this.tab === "info" ? "view" : "info"));
+    byId("back-to-setup").addEventListener("click", () => this.onReset());
+    for (const button of document.querySelectorAll("#tabs button")) {
+      button.addEventListener("click", () => this.showTab(button.dataset.tab));
+    }
     document.addEventListener("fullscreenchange", () => {
       if (!document.fullscreenElement) this.focus(false);
     });
   }
 
-  fit(mode) {
-    this.kind = mode === "drop" ? "drop" : "curves";
-    this.show("strip", this.strips[this.kind] === "open");
+  get tab() {
+    return document.body.dataset.tab;
+  }
+
+  get running() {
+    return document.body.dataset.stage === "running";
+  }
+
+  setup() {
+    document.body.dataset.stage = "setup";
+    this.showTab(document.body.dataset.learning === "true" ? "info" : "view");
+    this.show("left", true);
+  }
+
+  run() {
+    document.body.dataset.stage = "running";
+    this.showTab(document.body.dataset.learning === "true" ? "info" : "view");
+    this.show("left", false);
+  }
+
+  showTab(name) {
+    const wanted = TABS.includes(name) ? name : "view";
+    document.body.dataset.tab = wanted;
+    for (const button of document.querySelectorAll("#tabs button")) {
+      button.setAttribute("aria-selected", button.dataset.tab === wanted);
+    }
+    byId("info").setAttribute("aria-pressed", wanted === "info");
   }
 
   get focused() {
@@ -40,18 +67,16 @@ export class Layout {
 
   show(part, open) {
     document.body.dataset[part] = open ? "open" : "closed";
-    const button = byId({ left: "left-toggle", strip: "strip-toggle", info: "info" }[part]);
-    button.setAttribute(part === "info" ? "aria-pressed" : "aria-expanded", open);
-    if (part === "strip") button.textContent = open ? "Hide the curves" : "Show the curves";
+    byId("left-toggle").setAttribute("aria-expanded", open);
+    byId("settings-toggle").setAttribute("aria-expanded", open);
   }
 
   toggle(part) {
     if (this.focused) this.leave();
+    if (this.running && this.tab !== "view") this.showTab("view");
     this.show(part, !this.isOpen(part));
-    if (part === "info") return;
-    if (part === "strip") this.strips[this.kind] = document.body.dataset.strip;
     try {
-      localStorage.setItem(KEY, JSON.stringify({ left: document.body.dataset.left, strip: this.strips.curves, drop: this.strips.drop }));
+      localStorage.setItem(KEY, JSON.stringify({ left: document.body.dataset.left }));
     } catch {
       return;
     }

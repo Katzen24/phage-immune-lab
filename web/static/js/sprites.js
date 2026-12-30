@@ -269,3 +269,101 @@ export function drawBurst(pen, unit, x, y, age, seed) {
   }
   pen.restore();
 }
+
+const VIRION = {
+  influenza: { spikes: 11, core: null, colour: "#d28e05" },
+  hiv: { spikes: 9, core: "cone", colour: "#d6a23a" },
+  hpv: { spikes: 0, core: "facets", colour: "#e0b24a" },
+};
+
+export function drawVirion(pen, size, kind, x, y, angle, seed = 0) {
+  const look = VIRION[kind] ?? VIRION.influenza;
+  pen.save();
+  pen.translate(x, y);
+  pen.rotate(angle);
+  for (let i = 0; i < look.spikes; i += 1) {
+    const turn = (i / look.spikes) * TAU + 0.3 * noise(seed + i);
+    pen.strokeStyle = shade(look.colour, 0.25);
+    pen.lineWidth = Math.max(0.6, 0.22 * size);
+    pen.beginPath();
+    pen.moveTo(0.85 * size * Math.cos(turn), 0.85 * size * Math.sin(turn));
+    pen.lineTo(1.45 * size * Math.cos(turn), 1.45 * size * Math.sin(turn));
+    pen.stroke();
+  }
+  const body = pen.createRadialGradient(-0.3 * size, -0.3 * size, 0.1 * size, 0, 0, size);
+  body.addColorStop(0, shade(look.colour, 0.45));
+  body.addColorStop(1, shade(look.colour, -0.25));
+  pen.fillStyle = body;
+  pen.beginPath();
+  if (look.core === "facets") {
+    for (let i = 0; i <= 8; i += 1) {
+      const turn = (i / 8) * TAU;
+      pen.lineTo(size * Math.cos(turn), size * Math.sin(turn));
+    }
+  } else pen.arc(0, 0, size, 0, TAU);
+  pen.fill();
+  if (look.core === "cone") {
+    pen.fillStyle = "rgb(40 28 10 / .85)";
+    pen.beginPath();
+    pen.moveTo(-0.5 * size, -0.45 * size);
+    pen.lineTo(0.55 * size, 0);
+    pen.lineTo(-0.5 * size, 0.45 * size);
+    pen.closePath();
+    pen.fill();
+  }
+  pen.restore();
+}
+
+export function drawKiller(pen, unit, { id, x, y, clock, alpha = 1 }) {
+  const radius = 3.4 * unit;
+  pen.save();
+  pen.translate(x, y);
+  pen.globalAlpha = alpha;
+  const beat = 1 + 0.05 * Math.sin(1.4 * clock + id);
+  const body = pen.createRadialGradient(-0.3 * radius, -0.3 * radius, 0.1 * radius, 0, 0, radius);
+  body.addColorStop(0, "rgb(126 240 216 / .75)");
+  body.addColorStop(1, "rgb(0 128 108 / .7)");
+  pen.fillStyle = body;
+  pen.beginPath();
+  pen.arc(0, 0, radius * beat, 0, TAU);
+  pen.fill();
+  pen.strokeStyle = "rgb(0 168 136 / .9)";
+  pen.lineWidth = Math.max(0.7, 0.16 * unit);
+  pen.stroke();
+  pen.fillStyle = "rgb(9 32 40 / .78)";
+  pen.beginPath();
+  pen.arc(-0.12 * radius, -0.06 * radius, 0.62 * radius, 0, TAU);
+  pen.fill();
+  pen.restore();
+}
+
+const CELL_LOOK = [
+  { fill: "rgb(51 140 237 / .30)", edge: "rgb(120 180 255 / .75)", core: "rgb(150 190 255 / .55)" },
+  { fill: "rgb(184 199 224 / .34)", edge: "rgb(205 218 240 / .8)", core: "rgb(226 234 247 / .7)" },
+  { fill: "rgb(231 102 36 / .52)", edge: "rgb(255 170 110 / .9)", core: "rgb(255 196 120 / .95)" },
+  { fill: "rgb(96 78 88 / .5)", edge: "rgb(168 140 152 / .7)", core: "rgb(150 126 136 / .5)" },
+];
+
+export function drawHumanCell(pen, { x, y, wide, high, state, clock, seed, kind = "influenza" }) {
+  const look = CELL_LOOK[state];
+  const beat = 1 + 0.025 * Math.sin(1.1 * clock + seed);
+  const shrink = state === 3 ? 0.76 : 1;
+  const [rx, ry] = [0.5 * wide * beat * shrink, 0.5 * high * beat * shrink];
+  pen.beginPath();
+  pen.ellipse(x, y, rx, ry, 0.14 * (noise(seed + 7) - 0.5), 0, TAU);
+  pen.fillStyle = look.fill;
+  pen.strokeStyle = look.edge;
+  pen.lineWidth = Math.max(0.8, 0.055 * Math.min(wide, high));
+  pen.fill();
+  pen.stroke();
+  pen.beginPath();
+  pen.arc(x, y + 0.08 * ry, 0.3 * Math.min(rx, ry), 0, TAU);
+  pen.fillStyle = look.core;
+  pen.fill();
+  if (state !== 2) return;
+  const size = Math.max(1, 0.1 * Math.min(wide, high));
+  for (let i = 0; i < 3; i += 1) {
+    const turn = TAU * noise(seed + 3 * i) + 0.4 * clock;
+    drawVirion(pen, size, kind, x + 0.45 * rx * Math.cos(turn), y + 0.45 * ry * Math.sin(turn), turn, seed + i);
+  }
+}

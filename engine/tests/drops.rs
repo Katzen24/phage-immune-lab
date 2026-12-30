@@ -1,7 +1,8 @@
 use phage_engine::drop::{
-    pack_place, simulate, unpack_place, Incident, Medium, Recording, Settings, Tap, HEIGHT, VOLUME_ML, WIDTH,
+    pack_place, simulate, unpack_place, Incident, Medium, Recording, Settings, Tap, HEIGHT, MAP_STRIDE, VOLUME_ML,
+    WIDTH,
 };
-use phage_engine::food::{COLUMNS, ROWS};
+use phage_engine::food::{FoodMap, COLUMNS, ROWS};
 use phage_engine::model::{Growth, Immunity, Model, Phage, Target};
 
 fn model(mutation: f64) -> Model {
@@ -84,7 +85,7 @@ fn a_tap_leaves_the_past_unchanged() {
 
 #[test]
 fn mutants_are_never_infected() {
-    let film = simulate(&model(0.05), &Settings { neutrophils: 0, duration: 3.0, ..settings(2) }, &[]).unwrap();
+    let film = simulate(&model(0.05), &Settings { neutrophils: 0, duration: 3.0, ..settings(3) }, &[]).unwrap();
     assert!(film.events.iter().any(|event| event.kind == Incident::Mutant));
     let grown = film.resistant.windows(2).all(|pair| pair[1] >= pair[0]);
     assert!(grown, "nothing here can kill a resistant bacterium");
@@ -156,7 +157,7 @@ fn division_stops_when_the_food_is_gone() {
 fn the_food_map_averages_zero_and_dips_under_the_eaters() {
     let film = hungry(1);
     let map = &film.food_map[..COLUMNS * ROWS];
-    assert_eq!(film.food_map.len(), film.times.len() * COLUMNS * ROWS);
+    assert_eq!(film.food_map.len(), film.times.len().div_ceil(MAP_STRIDE) * COLUMNS * ROWS);
     let size = map.iter().fold(0.0, |a: f64, b| a.max(b.abs()));
     assert!(map.iter().sum::<f64>().abs() < 1e-9 * size * map.len() as f64);
     let under = film.bacteria[..film.bacteria_ends[0] as usize].iter().map(|cell| {
@@ -173,4 +174,58 @@ fn a_burst_names_the_first_phage_it_frees() {
     let firsts: Vec<u32> = film.events.iter().filter(|e| e.kind == Incident::Burst).map(|e| e.actor).collect();
     assert!(firsts.windows(2).all(|pair| pair[1] - pair[0] == 110));
     assert_eq!(firsts[0], 9);
+}
+
+#[test]
+fn nothing_crosses_the_walls() {
+    let slow = Settings { medium: Medium::Gel, phages: 400, neutrophils: 3, clustered: true, ..settings(4) };
+    let film = simulate(&model(0.0), &slow, &[]).unwrap();
+    let inside = |(x, y): (f64, f64)| (0.0..=WIDTH).contains(&x) && (0.0..=HEIGHT).contains(&y);
+    let mut start = 0;
+    let mut before: Vec<(u32, (f64, f64))> = vec![];
+    for (frame, &end) in film.phage_ends.iter().enumerate() {
+        let now: Vec<(u32, (f64, f64))> =
+            film.phages[start..end as usize].iter().map(|p| (p[0], unpack_place(p[1]))).collect();
+        assert!(now.iter().all(|(_, place)| inside(*place)), "a phage left the drop in frame {frame}");
+        for (id, place) in &now {
+            let Some((_, was)) = before.iter().find(|(other, _)| other == id) else { continue };
+            let jump = (place.0 - was.0).hypot(place.1 - was.1);
+            assert!(jump < 0.25 * WIDTH, "phage {id} jumped {jump:.1} um: the walls are not holding");
+        }
+        before = now;
+        start = end as usize;
+    }
+    let cells: Vec<(f64, f64)> = film.bacteria.iter().map(|cell| unpack_place(cell[1])).collect();
+    assert!(cells.iter().all(|place| inside(*place)), "a bacterium left the drop");
+    let immune: Vec<(f64, f64)> = film.neutrophils.iter().map(|cell| unpack_place(cell[1])).collect();
+    assert!(immune.iter().all(|place| inside(*place)), "a white cell left the drop");
+}
+
+#[test]
+fn the_food_map_leaks_nothing_through_the_walls() {
+    let mut uptake = vec![0.0; COLUMNS * ROWS];
+    for row in [ROWS / 2 - 1, ROWS / 2] {
+        for column in [COLUMNS / 2 - 1, COLUMNS / 2] {
+            uptake[row * COLUMNS + column] = 1.0;
+        }
+    }
+    let map = FoodMap::shared().settle(&uptake);
+    let at = |column: usize, row: usize| map[row * COLUMNS + column];
+    let size = map.iter().fold(0.0, |a: f64, b| a.max(b.abs()));
+    for row in 0..ROWS {
+        for column in 0..COLUMNS {
+            let mirrored = at(COLUMNS - 1 - column, ROWS - 1 - row);
+            assert!((at(column, row) - mirrored).abs() < 1e-9 * size, "the map is not symmetric");
+        }
+    }
+    let dip = |column: usize, row: usize| {
+        let mut alone = vec![0.0; COLUMNS * ROWS];
+        alone[row * COLUMNS + column] = 1.0;
+        let found = FoodMap::shared().settle(&alone);
+        found[row * COLUMNS + column]
+    };
+    let corner = dip(0, 0);
+    let middle = dip(COLUMNS / 2, ROWS / 2);
+    assert!(corner < middle, "a wall should hold the hole in the sugar, not let it out");
+    assert!((corner / middle - 4.0).abs() < 0.6, "a corner mirrors the eater four times: {corner} against {middle}");
 }

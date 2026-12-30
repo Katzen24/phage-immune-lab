@@ -23,7 +23,7 @@ const INFECTED_LUNG: Start =
 #[test]
 fn every_check_of_the_report_passes() {
     let checks = report().unwrap();
-    assert_eq!(checks.len(), 25);
+    assert_eq!(checks.len(), 28);
     for check in &checks {
         assert!(check.passes(), "{}: {} is above {}", check.name, check.error, check.limit);
     }

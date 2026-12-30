@@ -1,6 +1,7 @@
 use phage_engine::drop::{simulate, Medium, Settings, VOLUME_ML};
 use phage_engine::model::{Growth, Immunity, Model, Phage};
-use phage_engine::render::{chart_picture, drop_picture, Line, SUSCEPTIBLE};
+use phage_engine::render::drop_picture;
+use phage_engine::scene::{scene_picture, Scene};
 
 fn brightest(pixels: &[u8]) -> u8 {
     pixels.iter().copied().max().unwrap()
@@ -42,15 +43,31 @@ fn a_drop_with_bacteria_is_brighter_than_an_empty_one() {
 }
 
 #[test]
-fn a_curve_ends_where_the_values_vanish() {
-    let times: Vec<f64> = (0..50).map(f64::from).collect();
-    let values = times.iter().map(|t| if *t < 25.0 { 1e6 } else { 0.0 }).collect();
-    let line = Line { name: "bacteria", colour: SUSCEPTIBLE, values };
-    let canvas = chart_picture(&times, &[line], 1.0, 200, 140, false);
-    let blue = |from: usize, to: usize| {
-        let bytes = canvas.bytes();
-        (0..140).flat_map(|y| (from..to).map(move |x| 3 * (200 * y + x))).filter(|i| bytes[i + 2] > 180).count()
+fn an_infected_lining_turns_orange_and_a_healthy_one_does_not() {
+    let lining = |sick, dead| {
+        let scene = Scene::Airway { sick, dead, virus: 0.0, guards: 0.0, floor: 1.0 };
+        scene_picture(&scene, 300, 200).bytes()
     };
-    assert!(blue(10, 90) > 60);
-    assert_eq!(blue(115, 200), 0);
+    let orange = |bytes: Vec<u8>| bytes.chunks_exact(3).filter(|pixel| pixel[0] > 150 && pixel[2] < 90).count();
+    assert_eq!(orange(lining(0.0, 0.0)), 0);
+    assert!(orange(lining(1.0, 0.0)) > 1200);
+    assert!(orange(lining(1.0, 1.0)) < orange(lining(1.0, 0.0)));
+}
+
+#[test]
+fn the_virions_of_a_lining_float_above_the_cells() {
+    let bright = |virus: f64| {
+        let scene = Scene::Airway { sick: 0.0, dead: 0.0, virus, guards: 0.0, floor: 1.0 };
+        let bytes = scene_picture(&scene, 300, 200).bytes();
+        let gold = |rows: std::ops::Range<usize>| {
+            rows.flat_map(|y| (0..300).map(move |x| 3 * (300 * y + x)))
+                .filter(|i| bytes[*i] > 150 && bytes[i + 1] > 90 && bytes[i + 2] < 70)
+                .count()
+        };
+        (gold(0..80), gold(100..180))
+    };
+    assert_eq!(bright(0.0), (0, 0));
+    let (above, below) = bright(1e6);
+    assert!(above > 20);
+    assert_eq!(below, 0);
 }

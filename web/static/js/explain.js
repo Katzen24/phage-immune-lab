@@ -109,8 +109,27 @@ function rivalsStory(own, { meta }) {
   return story;
 }
 
+function skinStory(own, { meta }) {
+  const facts = viruses[own.virus] ?? {};
+  const story = [
+    "This is a stratified epithelium: a fixed floor of dividing cells at the bottom, the layer above it, the layers that mature on their way up, and the surface that is shed. It is a teaching model of a published one, not a medical tool.",
+    fill("The virus only reaches {home}, through a scratch. It then rides the tissue upwards: nothing is packed into a virion until a cell reaches the surface.", { home: facts.home ?? "" }),
+    fill("Infected cells divide faster than healthy ones, {b} times at the bottom and {p} times in the layer above, and the upper layers keep dividing at {u} per day, which healthy upper cells never do. That is what thickens the patch.", { b: own.basal_factor, p: own.parabasal_factor, u: own.upper_growth }),
+    fill("A shed surface cell frees {n} virions, and free virions are cleared at {c} per day.", { n: amount(own.burst), c: own.mucus }),
+  ];
+  story.push(own.killing > 0
+    ? "The defence grows on the infected cells at the bottom and kills infected cells in every layer. It is the slowest part of the story: it takes months to build up."
+    : "Nothing kills infected cells here, so the patch cannot clear.");
+  if (own.blocks > 0) story.push(fill("From day {d}, {n}% of the virions are kept out of the dividing cells. Cells already infected are untouched, which is why the patch takes so long to empty.", { d: own.treat_day, n: own.blocks }));
+  story.push(meta.cleared_at !== null
+    ? fill("Here the patch cleared on day {n}, about {y} years.", { n: Math.round(meta.cleared_at), y: (meta.cleared_at / 365).toFixed(1) })
+    : fill("The patch is still infected at the end: {n}% of the dividing cells carry the virus.", { n: amount(100 * meta.basal_share) }));
+  return story;
+}
+
 function bodyStory(own, { meta }) {
   const facts = viruses[own.virus] ?? {};
+  if (facts.kind === "skin") return skinStory(own, { meta });
   const story = ["This is a within-host model: one patient, the cells a virus can infect, and the virus itself. It is a teaching model of a published fit, not a medical tool.",
     fill("Virus particles infect cells among the {home}. An infected cell sheds virus until it dies, and free virus is cleared all the time.", { home: facts.home ?? "" })];
   if (own.eclipse > 0) story.push(fill("A cell takes about {n} hours between being infected and shedding, the eclipse phase.", { n: own.eclipse }));
@@ -148,7 +167,48 @@ function rivalsFormulas(own) {
   return { equations: box, values, letters: `${letters.join(", ")}.` };
 }
 
+function skinFormulas(own) {
+  const block = own.blocks > 0 ? "(1-\\varepsilon)" : "";
+  const hunt = own.killing > 0 ? "-\\,\\kappa Z" : "";
+  const box = [
+    `\\frac{dI_b}{dt}=${block}\\rho V\\,(B-I_b)+\\left[f_b\\,\\gamma_b\\,\\theta_b${hunt}\\right]I_b`,
+    `\\frac{dI_p}{dt}=f_b\\,\\gamma_b(1-\\theta_b)\\,I_b+\\left[f_p\\,\\gamma_p\\,\\theta_p${hunt}\\right]I_p`,
+    `\\frac{dI_d}{dt}=f_p\\,\\gamma_p(1-\\theta_p)\\,I_p+\\left[g\\,\\theta_p-m${hunt}\\right]I_d`,
+    `\\frac{dI_s}{dt}=\\left[g(1-\\theta_p)+m\\right]I_d-\\left[s${hunt}\\right]I_s`,
+    "\\frac{dV}{dt}=s\\,\\beta\\,I_s-c\\,V",
+    ...(own.immune_growth > 0 ? ["\\frac{dZ}{dt}=\\sigma\\,I_b\\,Z"] : []),
+  ];
+  const values = [
+    `B=${texNumber(own.basal)}`,
+    `\\rho=${texNumber(own.reach)}`,
+    `\\beta=${texNumber(own.burst)}`,
+    `c=${own.mucus}\\,\\mathrm{d^{-1}}`,
+    `\\gamma_b=${own.basal_growth}\\,\\mathrm{d^{-1}}`,
+    `\\gamma_p=${own.parabasal_growth}\\,\\mathrm{d^{-1}}`,
+    `g=${own.upper_growth}\\,\\mathrm{d^{-1}}`,
+    `f_b=${own.basal_factor}`,
+    `f_p=${own.parabasal_factor}`,
+    `\\theta_b=0`,
+    `\\theta_p=${own.parabasal_bias}`,
+    `m=${own.migration}\\,\\mathrm{d^{-1}}`,
+    `s=${own.surface_loss}\\,\\mathrm{d^{-1}}`,
+  ];
+  if (own.killing > 0) values.push(`\\kappa=${texNumber(own.killing)}\\,\\mathrm{d^{-1}}`, `\\sigma=${texNumber(own.immune_growth)}\\,\\mathrm{d^{-1}}`);
+  if (own.blocks > 0) values.push(`\\varepsilon=${own.blocks / 100}`);
+  const letters = [
+    "$I_b$ infected dividing cells at the bottom",
+    "$I_p$ infected cells in the layer above",
+    "$I_d$ infected cells in the middle layers",
+    "$I_s$ infected cells at the surface",
+    "$V$ free virions",
+    ...(own.killing > 0 ? ["$Z$ the defence"] : []),
+  ];
+  const tail = "The division bias is negative when a dividing cell sends its children upwards. The healthy layers follow the same equations, with no faster division and no virus-driven division in the upper layers.";
+  return { equations: box, values, letters: `${letters.join(", ")}. ${tail}` };
+}
+
 function bodyFormulas(own) {
+  if ((viruses[own.virus] ?? {}).kind === "skin") return skinFormulas(own);
   const block = own.blocks > 0 && own.blocking === "entry" ? "(1-\\varepsilon)" : "";
   const hold = own.blocks > 0 && own.blocking === "output" ? "(1-\\eta)" : "";
   const box = [`\\frac{dT}{dt}=\\lambda-d\\,T-${block}\\beta T V`];
@@ -211,11 +271,32 @@ function formulas(state) {
   return { equations: box, values, letters: `${letters.join(", ")}.` };
 }
 
+function skinNumbers(pane) {
+  const { meta, arrays } = pane.result;
+  const own = pane.state.body;
+  const facts = viruses[own.virus] ?? {};
+  const sick = ["infected_basal", "infected_parabasal", "infected_differentiated", "infected_surface"];
+  const now = (name) => last(arrays[name]);
+  const list = [
+    ["Most virions", amount(meta.peak), facts.virus_unit ?? ""],
+    ["Day of the peak", Math.round(meta.peak_day)],
+    ["Virions made at the busiest day", amount(meta.virions_per_day)],
+    ["Cells ever infected", amount(meta.caught)],
+    ["Infected cells at the end", amount(sick.reduce((total, name) => total + now(name), 0))],
+    ["Dividing cells infected at the end", `${amount(100 * meta.basal_share)}%`],
+  ];
+  list.push(meta.cleared_at !== null ? ["Patch cleared on day", Math.round(meta.cleared_at)] : ["Patch cleared", "not within this run"]);
+  if (own.killing > 0) list.push(["Defence at the end", amount(now("defence"))]);
+  list.push(["Infected cells killed", amount(now("killed"))], ["Infected cells shed from the surface", amount(now("sloughed"))]);
+  return list;
+}
+
 function bodyNumbers(pane) {
   const { state, result } = pane;
   const { meta, arrays } = result;
   const own = state.body;
   const facts = viruses[own.virus] ?? {};
+  if (facts.kind === "skin") return skinNumbers(pane);
   const list = [
     ["Most virus", amount(meta.peak), facts.virus_unit ?? ""],
     ["Day of the peak", meta.peak_day.toPrecision(3)],

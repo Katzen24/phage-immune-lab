@@ -95,14 +95,13 @@ export function readHash(hash) {
   }
   applyLink(second, other.toString());
   applyLink(first, own.toString());
-  return { states: [first, second], compare: other.has("mode"), sameScale: own.get("scales") !== "own" };
+  return { states: [first, second], compare: other.has("mode") };
 }
 
-export function hashOf(states, compare, sameScale) {
+export function hashOf(states, compare) {
   const saved = new URLSearchParams(viewParams(states[0]));
   if (compare) {
     for (const [key, value] of Object.entries(viewParams(states[1], { look: false }))) saved.set(`b.${key}`, value);
-    if (!sameScale) saved.set("scales", "own");
   }
   return saved.toString().replaceAll("%2C", ",").replaceAll("%3B", ";");
 }

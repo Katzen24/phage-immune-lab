@@ -1,4 +1,4 @@
-import { drawBacterium, drawPhage, drawWhiteCell, noise, phageSprites } from "./sprites.js";
+import { drawBacterium, drawHumanCell, drawKiller, drawPhage, drawVirion, drawWhiteCell, noise, phageSprites } from "./sprites.js";
 
 const TAU = 2 * Math.PI;
 const FULL = 34;
@@ -56,13 +56,124 @@ export class Vessel {
     if (!this.resize()) return;
     const { width, height } = this.canvas;
     this.pen.clearRect(0, 0, width, height);
-    const size = Math.min(width, (kind === "culture" ? 0.86 : 1) * height);
     this.pen.save();
-    this.pen.translate((width - size) / 2, (height - size * 1.12) / 2);
-    if (kind === "culture") this.culture(size, 1.12 * size, levels, clock);
-    else if (kind === "body") this.sheet(size, 1.12 * size, levels, clock);
-    else this.tissue(size, 1.12 * size, levels, clock);
+    if (kind === "airway" || kind === "blood" || kind === "skin") this[kind](width, height, levels, clock);
+    else {
+      const size = Math.min(width, (kind === "culture" ? 0.86 : 1) * height);
+      this.pen.translate((width - size) / 2, (height - size * 1.12) / 2);
+      if (kind === "culture") this.culture(size, 1.12 * size, levels, clock);
+      else this.tissue(size, 1.12 * size, levels, clock);
+    }
     this.pen.restore();
+  }
+
+  order(count, seed) {
+    return Array.from({ length: count }, (_, i) => i).sort((a, b) => noise(a + seed) - noise(b + seed));
+  }
+
+  states(count, shares, seed) {
+    const places = this.order(count, seed);
+    const taken = [];
+    let next = 0;
+    for (const [state, share] of shares) {
+      const many = Math.round(Math.min(1, Math.max(0, share)) * count);
+      for (let i = 0; i < many && next < count; i += 1, next += 1) taken[places[next]] = state;
+    }
+    return Array.from({ length: count }, (_, i) => taken[i] ?? 0);
+  }
+
+  virions(count, kind, place, size, clock, seed) {
+    for (let i = 0; i < count; i += 1) {
+      const [x, y] = place(...wander(seed + i, clock, 0.7));
+      drawVirion(this.pen, size, kind, x, y, TAU * noise(seed + i) + 0.5 * Math.sin(clock + i), seed + i);
+    }
+  }
+
+  airway(w, h, levels, clock) {
+    const { pen } = this;
+    const lumen = pen.createLinearGradient(0, 0, 0, 0.44 * h);
+    lumen.addColorStop(0, "rgb(38 62 104 / .55)");
+    lumen.addColorStop(1, "rgb(16 24 40 / .1)");
+    pen.fillStyle = lumen;
+    pen.fillRect(0, 0, w, 0.44 * h);
+    for (let i = 0; i < 7; i += 1) {
+      const y = 0.05 * h + 0.3 * h * noise(i + 3);
+      pen.strokeStyle = "rgb(150 190 255 / .08)";
+      pen.lineWidth = 0.012 * h;
+      pen.beginPath();
+      pen.moveTo(0, y);
+      for (let x = 0; x <= w; x += w / 12) pen.lineTo(x, y + 0.012 * h * Math.sin(0.02 * x + clock * (0.2 + noise(i))));
+      pen.stroke();
+    }
+    const columns = Math.min(40, Math.max(8, Math.round(w / (0.11 * h))));
+    const step = w / columns;
+    const wide = 0.94 * step;
+    const top = 0.46 * h;
+    const tall = 0.42 * h;
+    const middle = top + tall / 2;
+    const kind = levels.virusKind;
+    const states = this.states(columns, [[3, levels.deadShare], [2, levels.sheddingShare], [1, levels.exposedShare]], 17);
+    for (let column = 0; column < columns; column += 1) {
+      const seed = 31 * column + 5;
+      const x = (column + 0.5) * step;
+      if (states[column] !== 3) {
+        pen.strokeStyle = "rgb(150 190 255 / .35)";
+        pen.lineWidth = Math.max(0.6, 0.02 * wide);
+        for (let hair = 0; hair < 5; hair += 1) {
+          const hx = x - 0.3 * wide + (hair / 4) * 0.6 * wide;
+          pen.beginPath();
+          pen.moveTo(hx, top + 0.02 * tall);
+          pen.lineTo(hx + 0.06 * wide * Math.sin(1.6 * clock + hair + column), top - 0.07 * tall);
+          pen.stroke();
+        }
+      }
+      drawHumanCell(pen, { x, y: middle, wide, high: tall, state: states[column], clock, seed, kind });
+    }
+    pen.beginPath();
+    pen.moveTo(0, 0.9 * h);
+    pen.lineTo(w, 0.9 * h);
+    pen.lineWidth = 0.012 * h;
+    pen.strokeStyle = "rgb(190 212 248 / .5)";
+    pen.stroke();
+    const place = (x, y) => [0.02 * w + x * 0.96 * w, 0.03 * h + y * 0.36 * h];
+    this.virions(Math.round(2.2 * crowd(levels.virus, levels.floor)), kind, place, 0.013 * h, clock, 300);
+    const guards = levels.defenceShare > 0 ? Math.max(1, Math.round(8 * levels.defenceShare)) : 0;
+    for (let i = 0; i < guards; i += 1) {
+      const x = ((i + 0.5) / guards) * w + 0.01 * w * Math.sin(0.5 * clock + i);
+      drawKiller(pen, 0.013 * h, { id: i, x, y: 0.955 * h, clock });
+    }
+  }
+
+  blood(w, h, levels, clock) {
+    const { pen } = this;
+    const plasma = pen.createLinearGradient(0, 0, 0, h);
+    plasma.addColorStop(0, "rgb(32 52 88 / .45)");
+    plasma.addColorStop(1, "rgb(18 28 48 / .3)");
+    pen.fillStyle = plasma;
+    pen.fillRect(0, 0, w, h);
+    const columns = Math.min(22, Math.max(4, Math.round(w / (0.19 * h))));
+    const rows = Math.max(2, Math.round((h / w) * columns));
+    const step = w / columns;
+    const down = h / rows;
+    const kept = this.order(columns * rows, 7).slice(0, Math.max(1, Math.round(columns * rows * Math.min(1, levels.crowd))));
+    const states = this.states(kept.length, [[2, levels.sheddingShare], [1, levels.exposedShare]], 29);
+    const kind = levels.virusKind;
+    for (let spot = 0; spot < kept.length; spot += 1) {
+      const index = kept[spot];
+      const [column, row] = [index % columns, Math.floor(index / columns)];
+      const seed = 13 * index + 2;
+      const x = (column + 0.5 + 0.28 * (noise(seed) - 0.5) + (row % 2) / 2) * step + 0.03 * step * Math.sin(0.4 * clock + index);
+      const y = (row + 0.5 + 0.28 * (noise(seed + 4) - 0.5)) * down;
+      const size = 0.72 * Math.min(step, down);
+      drawHumanCell(pen, { x, y, wide: size, high: size, state: states[spot], clock, seed, kind });
+    }
+    const place = (x, y) => [x * w, y * h];
+    this.virions(Math.round(2.4 * crowd(levels.virus, levels.floor)), kind, place, 0.011 * h, clock, 500);
+    const guards = levels.defenceShare > 0 ? Math.max(1, Math.round(6 * levels.defenceShare)) : 0;
+    for (let i = 0; i < guards; i += 1) {
+      const [x, y] = wander(600 + i, clock, 0.25);
+      drawKiller(pen, 0.014 * h, { id: i, x: 0.06 * w + x * 0.88 * w, y: 0.08 * h + y * 0.84 * h, clock });
+    }
   }
 
   sprites(place, unit, levels, clock) {
@@ -157,74 +268,50 @@ export class Vessel {
     pen.stroke();
   }
 
-  sheet(w, h, levels, clock) {
+  skin(w, h, levels, clock) {
     const { pen } = this;
-    const [cx, cy, radius] = [0.5 * w, 0.5 * h, 0.46 * w];
-    pen.save();
-    pen.beginPath();
-    pen.arc(cx, cy, radius, 0, TAU);
-    pen.fillStyle = "rgb(22 30 46)";
-    pen.fill();
-    pen.clip();
-    const step = 0.155 * w;
-    const places = [];
-    for (let row = -4; row <= 4; row += 1) {
-      for (let column = -4; column <= 4; column += 1) {
-        const seed = 31 * row + column + 7;
-        const x = cx + (column + (row & 1) / 2) * step;
-        const y = cy + 0.86 * row * step;
-        if (Math.hypot(x - cx, y - cy) > radius + 0.3 * step) continue;
-        places.push({ x, y, seed, order: noise(seed + 3) });
+    const kind = levels.virusKind;
+    const bands = [
+      { share: levels.surfaceShare, top: 0.14, bottom: 0.3, rows: 2, flat: 0.3 },
+      { share: levels.middleShare, top: 0.3, bottom: 0.55, rows: 3, flat: 0.52 },
+      { share: levels.parabasalShare, top: 0.55, bottom: 0.74, rows: 3, flat: 0.78 },
+      { share: levels.basalShare, top: 0.74, bottom: 0.88, rows: 2, flat: 1 },
+    ];
+    const lumen = pen.createLinearGradient(0, 0, 0, 0.14 * h);
+    lumen.addColorStop(0, "rgb(38 62 104 / .5)");
+    lumen.addColorStop(1, "rgb(16 24 40 / .05)");
+    pen.fillStyle = lumen;
+    pen.fillRect(0, 0, w, 0.14 * h);
+    for (const band of bands) {
+      const top = band.top * h;
+      const tall = (band.bottom - band.top) * h;
+      const high = (0.42 * tall) / band.rows;
+      const wide = high / band.flat;
+      const across = Math.max(4, Math.round((0.5 * w) / wide));
+      for (let row = 0; row < band.rows; row += 1) {
+        for (let column = 0; column < across; column += 1) {
+          const seed = 97 * Math.round(100 * band.top) + 11 * row + column;
+          const x = ((column + 0.5 + 0.26 * (noise(seed) - 0.5) + (row & 1) / 2) / across) * w;
+          const y = top + ((row + 0.5) / band.rows) * tall;
+          const sick = noise(seed + 9) < Math.min(1, Math.max(0, band.share));
+          const jiggle = 0.85 + 0.3 * noise(seed + 3);
+          drawHumanCell(pen, { x, y, wide: 2 * wide * jiggle, high: 2 * high * jiggle, state: sick ? 2 : 0, clock, seed, kind });
+        }
       }
     }
-    places.sort((a, b) => a.order - b.order);
-    const dead = Math.round(levels.deadShare * places.length);
-    const sick = Math.round(Math.min(1, levels.infectedShare) * places.length);
-    places.forEach((spot, index) => {
-      const state = index < dead ? "dead" : index < dead + sick ? "sick" : "well";
-      const beat = 1 + 0.03 * Math.sin(1.2 * clock + spot.seed);
-      pen.beginPath();
-      pen.ellipse(spot.x, spot.y, 0.44 * step * beat, 0.42 * step * beat, 2.6 * noise(spot.seed), 0, TAU);
-      if (state === "dead") {
-        pen.fillStyle = "rgb(30 22 28 / .85)";
-        pen.strokeStyle = "rgb(120 90 100 / .35)";
-      } else if (state === "sick") {
-        pen.fillStyle = "rgb(231 102 36 / .5)";
-        pen.strokeStyle = "rgb(255 160 100 / .8)";
-      } else {
-        pen.fillStyle = "rgb(51 140 237 / .28)";
-        pen.strokeStyle = "rgb(120 180 255 / .6)";
-      }
-      pen.lineWidth = 0.016 * w;
-      pen.fill();
-      pen.stroke();
-      if (state === "well") return;
-      pen.beginPath();
-      pen.arc(spot.x, spot.y, 0.13 * step, 0, TAU);
-      pen.fillStyle = state === "dead" ? "rgb(90 70 80 / .6)" : "rgb(255 196 120 / .9)";
-      pen.fill();
-    });
-    const inside = (x, y) => {
-      const turn = TAU * x;
-      const reach = 0.95 * radius * Math.sqrt(y);
-      return [cx + reach * Math.cos(turn), cy + reach * Math.sin(turn)];
-    };
-    for (let i = 0; i < 2.2 * crowd(levels.virus, levels.floor); i += 1) {
-      const spot = inside(...wander(300 + i, clock, 0.7));
-      drawPhage(pen, phageSprites(1.1 * 0.021 * w), spot[0], spot[1], TAU * noise(i) + 0.5 * Math.sin(clock + i));
-    }
-    const guards = levels.defenceShare > 0 ? Math.max(1, Math.round(5 * levels.defenceShare)) : 0;
-    for (let i = 0; i < guards; i += 1) {
-      const turn = 2.3 * i + 0.3 * Math.sin(0.2 * clock + i);
-      const reach = radius * (0.3 + 0.12 * i);
-      drawWhiteCell(pen, 0.011 * w, { id: i, x: cx + reach * Math.cos(turn), y: cy + reach * Math.sin(turn), heading: turn + 1.6, clock: 1.3 * clock });
-    }
-    pen.restore();
     pen.beginPath();
-    pen.arc(cx, cy, radius, 0, TAU);
-    pen.lineWidth = 0.014 * w;
-    pen.strokeStyle = "rgb(190 212 248 / .55)";
+    pen.moveTo(0, 0.895 * h);
+    pen.lineTo(w, 0.895 * h);
+    pen.lineWidth = 0.012 * h;
+    pen.strokeStyle = "rgb(190 212 248 / .6)";
     pen.stroke();
+    const place = (x, y) => [x * w, 0.015 * h + y * 0.1 * h];
+    this.virions(Math.round(2.2 * crowd(levels.virus, levels.floor)), kind, place, 0.011 * h, clock, 700);
+    const guards = levels.defenceShare > 0 ? Math.max(1, Math.round(8 * levels.defenceShare)) : 0;
+    for (let i = 0; i < guards; i += 1) {
+      const x = ((i + 0.5) / guards) * w + 0.01 * w * Math.sin(0.4 * clock + i);
+      drawKiller(pen, 0.012 * h, { id: i, x, y: 0.955 * h, clock });
+    }
   }
 
   tissue(w, h, levels, clock) {

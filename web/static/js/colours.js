@@ -11,6 +11,21 @@ export const KINDS = {
   shedding: { colour: "#e76624", name: "Shedding virus" },
   virus: { colour: "#d28e05", name: "Virus" },
   defence: { colour: "#00a888", name: "Killer cells" },
+  basal: { colour: "#338ced", name: "Dividing cells, bottom" },
+  parabasal: { colour: "#6aa9f0", name: "Healthy, second layer" },
+  differentiated: { colour: "#9dc4f4", name: "Healthy, middle layers" },
+  surface: { colour: "#d3e2f8", name: "Healthy, surface" },
+  infected_basal: { colour: "#e24d8b", name: "Infected, bottom" },
+  infected_parabasal: { colour: "#e76624", name: "Infected, second layer" },
+  infected_differentiated: { colour: "#f0922f", name: "Infected, middle layers" },
+  infected_surface: { colour: "#f5c344", name: "Infected, surface" },
+};
+
+export const SKIN_FATES = {
+  killed: { colour: "#00a888", name: "Killed by the defence" },
+  sloughed: { colour: "#8494ad", name: "Shed from the surface" },
+  infected: { colour: "#e76624", name: "Infected now" },
+  healthy: { colour: "#338ced", name: "Never infected" },
 };
 
 export const OUTCOMES = {

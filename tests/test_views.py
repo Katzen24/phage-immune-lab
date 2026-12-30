@@ -64,7 +64,7 @@ def test_examples_end_the_way_their_text_says(name: str, ending: str) -> None:
 @pytest.mark.parametrize("name", [name for name, _, _, _ in EXAMPLES])
 def test_every_example_has_a_picture(name: str) -> None:
     response = create_app().test_client().get(f"/api/examples/{name}.png")
-    assert struct.unpack(">II", response.data[16:24]) == (176, 132)
+    assert struct.unpack(">II", response.data[16:24]) == (224, 140)
 
 
 def test_a_drop_with_a_tap_starts_like_the_one_without() -> None:
@@ -115,10 +115,10 @@ def test_the_winner_map_covers_every_ending() -> None:
 
 
 def test_a_virus_link_keeps_only_what_the_study_does_not_say() -> None:
-    view = views.parse_view({"mode": "body", "virus": "hiv", "days": "200"})
-    assert view.link() == "mode=body&virus=hiv&days=200"
-    assert view.values["output"] == 850.0
-    assert view.values["clearance"] == 3.0
+    view = views.parse_view({"mode": "body", "virus": "hpv", "days": "200"})
+    assert view.link() == "mode=body&virus=hpv&days=200"
+    assert view.values["burst"] == 1e4
+    assert view.values["mucus"] == 1.18
 
 
 def test_each_virus_carries_its_own_numbers() -> None:
@@ -126,16 +126,37 @@ def test_each_virus_carries_its_own_numbers() -> None:
         numbers = views.summary(views.parse_view({"mode": "body", "virus": name}))
         assert numbers["source"]
         assert numbers["known_gaps"]
-        assert numbers["most_virus"] > 0
+        assert numbers["most_virions" if name == "hpv" else "most_virus"] > 0
 
 
-def test_influenza_runs_out_of_cells_and_hiv_does_not() -> None:
+def test_influenza_runs_out_of_cells_in_days_and_hpv_takes_years() -> None:
     flu = views.summary(views.parse_view({"mode": "body"}))
-    hiv = views.summary(views.parse_view({"mode": "body", "virus": "hiv"}))
+    hpv = views.summary(views.parse_view({"mode": "body", "virus": "hpv"}))
     assert 1 < flu["day_of_the_peak"] < 3
     assert flu["share_of_target_cells_left"] < 0.01
-    assert hiv["share_of_target_cells_left"] > 0.1
-    assert hiv["virus_gone_after_days"] is None
+    assert hpv["day_of_the_peak"] > 100
+    assert hpv["most_virions"] > 0
+
+
+def test_hiv_peaks_in_weeks_and_then_keeps_a_set_point() -> None:
+    numbers = views.summary(views.parse_view({"mode": "body", "virus": "hiv"}))
+    arrays = views.arrays(views.run(views.parse_view({"mode": "body", "virus": "hiv"})))
+    assert 14 < numbers["day_of_the_peak"] < 35
+    assert numbers["most_virus"] > 1e3
+    settled = arrays["virus"][-1]
+    assert settled > 1
+    assert settled < numbers["most_virus"] / 5
+    assert arrays["target"][-1] < 10
+
+
+def test_each_kind_of_virus_draws_its_own_scene() -> None:
+    from web.pictures import picture
+
+    seen = {
+        name: picture(views.parse_view({"mode": "body", "virus": name}), 120, 80)
+        for name in views.CHOICES["body"]["virus"]
+    }
+    assert len(set(seen.values())) == len(seen)
 
 
 def test_blocking_the_virus_early_saves_the_cells() -> None:

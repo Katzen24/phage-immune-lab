@@ -79,13 +79,14 @@ export const LESSONS = [
     title: "A virus inside a person",
     link: "mode=body",
     text: [
-      "Phages hunt bacteria. The viruses that make us ill work on our own cells, and the same three lines describe them: cells that can be infected, cells shedding virus, and free virus. This course is the published fit to six volunteers given influenza.",
-      "The peak comes on day two, before any antibody exists, because the virus simply runs out of cells to infect. These are teaching models of published papers, and nothing here can guide a medical decision.",
+      "Phages hunt bacteria. The viruses that make us ill work on our own cells, and three lines describe this one: cells that can be infected, cells shedding virus, and free virus. This course is the published fit to six volunteers given influenza.",
+      "The peak comes on day two, before any antibody exists, because the virus simply runs out of cells to infect. The other two work nothing like it. HIV-1 keeps finding targets, because new CD4 cells arrive every day, so it peaks after three weeks and then settles instead of ending. HPV 16 only enters the dividing cells at the bottom of the skin, makes no virion until those cells reach the surface, and takes years. These are teaching models of published papers, and nothing here can guide a medical decision.",
     ],
     tries: [
       ["Treatment from the first day", "mode=body&blocks=99&treat_day=1"],
-      ["HIV over five months", "mode=body&virus=hiv"],
-      ["The experiment that timed HIV", "mode=body&virus=hiv&blocks=100&blocking=entry&treat_day=120&days=160"],
+      ["HIV-1 over five months", "mode=body&virus=hiv"],
+      ["HPV 16 over three years", "mode=body&virus=hpv"],
+      ["HPV with no killing at all", "mode=body&virus=hpv&killing=0&days=2000"],
     ],
   },
   {

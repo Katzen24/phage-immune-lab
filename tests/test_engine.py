@@ -72,7 +72,7 @@ def test_the_chemostat_agrees_with_scipy() -> None:
 
 def test_every_check_of_the_accuracy_report_passes() -> None:
     report = engine.validate()
-    assert len(report) == 25
+    assert len(report) == 28
     assert all(check["passes"] for check in report), report
 
 

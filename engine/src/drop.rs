@@ -8,12 +8,13 @@ use crate::model::{Growth, Model, Target, STAGES};
 use crate::rng::Rng;
 use crate::theory::NEUTROPHIL_SPEED;
 
-pub const WIDTH: f64 = 100.0;
-pub const HEIGHT: f64 = 70.0;
+pub const WIDTH: f64 = 160.0;
+pub const HEIGHT: f64 = 100.0;
 pub const DEPTH: f64 = 20.0;
 pub const VOLUME_ML: f64 = WIDTH * HEIGHT * DEPTH * 1e-12;
 pub const MAX_PHAGES: usize = 60_000;
 pub const SHOWN_PHAGES: usize = 7_000;
+pub const MAP_STRIDE: usize = 4;
 const STEP: f64 = 0.1 / 60.0;
 const NEUTROPHIL_REACH: f64 = 7.0;
 const NEUTROPHIL_SIGHT: f64 = 45.0;
@@ -174,7 +175,19 @@ pub struct Recording {
     pub sterile_at: Option<f64>,
 }
 
-fn wrap(value: f64, size: f64) -> f64 {
+fn fold(value: f64, size: f64) -> (f64, bool) {
+    let laps = (value / size).floor();
+    let inside = value - laps * size;
+    let turned = (laps as i64).rem_euclid(2) == 1;
+    let place = if turned { size - inside } else { inside };
+    (place.clamp(0.0, size - 1e-9), turned)
+}
+
+fn bounce(value: f64, size: f64) -> f64 {
+    fold(value, size).0
+}
+
+fn circle(value: f64, size: f64) -> f64 {
     let folded = value.rem_euclid(size);
     if folded >= size {
         0.0
@@ -183,9 +196,8 @@ fn wrap(value: f64, size: f64) -> f64 {
     }
 }
 
-fn gap(from: f64, to: f64, size: f64) -> f64 {
-    let raw = to - from;
-    raw - size * (raw / size).round()
+fn gap(from: f64, to: f64, _size: f64) -> f64 {
+    to - from
 }
 
 pub fn pack_place(x: f64, y: f64) -> u32 {
@@ -208,8 +220,8 @@ struct Grid {
 
 impl Grid {
     fn new(reach: f64, places: &[(f64, f64)]) -> Self {
-        let columns = ((WIDTH / reach) as usize).max(1);
-        let rows = ((HEIGHT / reach) as usize).max(1);
+        let columns = ((WIDTH / reach).ceil() as usize).max(1);
+        let rows = ((HEIGHT / reach).ceil() as usize).max(1);
         let cell = reach;
         let mut grid =
             Self { cell, columns, rows, starts: vec![0; columns * rows + 1], members: vec![0; places.len()] };
@@ -227,10 +239,10 @@ impl Grid {
     }
 
     fn column_row(&self, x: f64, y: f64) -> (usize, usize) {
-        (
-            (x / WIDTH * self.columns as f64) as usize % self.columns,
-            (y / HEIGHT * self.rows as f64) as usize % self.rows,
-        )
+        let place = |value: f64, size: f64, count: usize| {
+            ((value / size * count as f64).floor().max(0.0) as usize).min(count - 1)
+        };
+        (place(x, WIDTH, self.columns), place(y, HEIGHT, self.rows))
     }
 
     fn home(&self, x: f64, y: f64) -> usize {
@@ -240,10 +252,8 @@ impl Grid {
 
     fn near(&self, x: f64, y: f64, mut visit: impl FnMut(usize)) {
         let (column, row) = self.column_row(x, y);
-        for down in 0..3 {
-            for across in 0..3 {
-                let r = (row + self.rows + down - 1) % self.rows;
-                let c = (column + self.columns + across - 1) % self.columns;
+        for r in row.saturating_sub(1)..(row + 2).min(self.rows) {
+            for c in column.saturating_sub(1)..(column + 2).min(self.columns) {
                 let cell = r * self.columns + c;
                 self.members[self.starts[cell]..self.starts[cell + 1]].iter().for_each(|&m| visit(m as usize));
             }
@@ -319,7 +329,7 @@ impl Drop<'_> {
         match around {
             Some((x, y)) => {
                 let (dx, dy) = self.rng.kick(spread);
-                (wrap(x + dx, WIDTH), wrap(y + dy, HEIGHT))
+                (bounce(x + dx, WIDTH), bounce(y + dy, HEIGHT))
             }
             None => (self.rng.between(0.0, WIDTH), self.rng.between(0.0, HEIGHT)),
         }
@@ -348,8 +358,8 @@ impl Drop<'_> {
                 return false;
             }
             let (dx, dy) = self.rng.kick(spread);
-            phage.x = wrap(phage.x + dx, WIDTH);
-            phage.y = wrap(phage.y + dy, HEIGHT);
+            phage.x = bounce(phage.x + dx, WIDTH);
+            phage.y = bounce(phage.y + dy, HEIGHT);
             if targets.is_empty() {
                 return true;
             }
@@ -437,9 +447,11 @@ impl Drop<'_> {
             let half = SPLIT_LENGTH / 4.0;
             let mut child = self.bacteria[index].clone();
             let (dx, dy) = (half * child.angle.cos(), half * child.angle.sin());
-            child.x = wrap(child.x + dx, WIDTH);
-            child.y = wrap(child.y + dy, HEIGHT);
-            child.angle += self.rng.between(-0.3, 0.3);
+            let (x, turned_x) = fold(child.x + dx, WIDTH);
+            let (y, turned_y) = fold(child.y + dy, HEIGHT);
+            child.x = x;
+            child.y = y;
+            child.angle = turn_back(child.angle, turned_x, turned_y) + self.rng.between(-0.3, 0.3);
             child.born = now;
             child.id = self.id();
             if matches!(child.health, Health::Susceptible) && self.rng.chance(self.model.mutation) {
@@ -448,9 +460,11 @@ impl Drop<'_> {
             }
             self.born += 1;
             let mother = &mut self.bacteria[index];
-            mother.x = wrap(mother.x - dx, WIDTH);
-            mother.y = wrap(mother.y - dy, HEIGHT);
-            mother.angle += self.rng.between(-0.3, 0.3);
+            let (x, turned_x) = fold(mother.x - dx, WIDTH);
+            let (y, turned_y) = fold(mother.y - dy, HEIGHT);
+            mother.x = x;
+            mother.y = y;
+            mother.angle = turn_back(mother.angle, turned_x, turned_y) + self.rng.between(-0.3, 0.3);
             mother.born = now;
             self.bacteria.push(child);
         }
@@ -502,8 +516,11 @@ impl Drop<'_> {
             }
             cell.heading += wobble;
             let pace = if hunting && reachable.len() > 2 { 0.4 * stride } else { stride };
-            cell.x = wrap(x + pace * cell.heading.cos(), WIDTH);
-            cell.y = wrap(y + pace * cell.heading.sin(), HEIGHT);
+            let (nx, turned_x) = fold(x + pace * cell.heading.cos(), WIDTH);
+            let (ny, turned_y) = fold(y + pace * cell.heading.sin(), HEIGHT);
+            cell.x = nx;
+            cell.y = ny;
+            cell.heading = turn_back(cell.heading, turned_x, turned_y);
             if reachable.is_empty() {
                 continue;
             }
@@ -528,9 +545,11 @@ impl Drop<'_> {
             for cell in &mut self.bacteria {
                 let along = self.rng.between(-1.0, 1.0) * spread * 2.1;
                 let (dx, dy) = self.rng.kick(0.4 * spread);
-                cell.x = wrap(cell.x + along * cell.angle.cos() + dx, WIDTH);
-                cell.y = wrap(cell.y + along * cell.angle.sin() + dy, HEIGHT);
-                cell.angle += self.rng.between(-turn, turn);
+                let (x, turned_x) = fold(cell.x + along * cell.angle.cos() + dx, WIDTH);
+                let (y, turned_y) = fold(cell.y + along * cell.angle.sin() + dy, HEIGHT);
+                cell.x = x;
+                cell.y = y;
+                cell.angle = turn_back(cell.angle, turned_x, turned_y) + self.rng.between(-turn, turn);
             }
         }
         self.shove(now);
@@ -571,9 +590,10 @@ impl Drop<'_> {
                 }
             });
         }
-        for (cell, (dx, dy, turn)) in self.bacteria.iter_mut().zip(push) {
-            cell.x = wrap(cell.x + dx.clamp(-1.0, 1.0), WIDTH);
-            cell.y = wrap(cell.y + dy.clamp(-1.0, 1.0), HEIGHT);
+        for ((cell, (dx, dy, turn)), beads) in self.bacteria.iter_mut().zip(push).zip(&beads) {
+            let half = beads[2].0.hypot(beads[2].1) + CELL_RADIUS;
+            cell.x = (cell.x + dx.clamp(-1.0, 1.0)).clamp(half.min(0.5 * WIDTH), WIDTH - half.min(0.5 * WIDTH));
+            cell.y = (cell.y + dy.clamp(-1.0, 1.0)).clamp(half.min(0.5 * HEIGHT), HEIGHT - half.min(0.5 * HEIGHT));
             cell.angle += turn.clamp(-0.3, 0.3);
         }
     }
@@ -601,7 +621,7 @@ impl Drop<'_> {
                     (3, 0.0)
                 }
             };
-            let angle = (wrap(cell.angle, 2.0 * PI) / (2.0 * PI) * 256.0) as u32 & 255;
+            let angle = (circle(cell.angle, 2.0 * PI) / (2.0 * PI) * 256.0) as u32 & 255;
             let size = (length(cell, now, growth) * 40.0).min(255.0) as u32;
             let progress = (progress.clamp(0.0, 1.0) * 255.0) as u32;
             film.bacteria.push([cell.id, pack_place(cell.x, cell.y), angle | size << 8 | state << 16 | progress << 24]);
@@ -610,7 +630,7 @@ impl Drop<'_> {
         film.phages.extend(self.phages.iter().map(|p| [p.id, pack_place(p.x, p.y)]));
         film.phage_ends.push(film.phages.len() as u32);
         for cell in &self.neutrophils {
-            let heading = (wrap(cell.heading, 2.0 * PI) / (2.0 * PI) * 256.0) as u32 & 255;
+            let heading = (circle(cell.heading, 2.0 * PI) / (2.0 * PI) * 256.0) as u32 & 255;
             film.neutrophils.push([cell.id, pack_place(cell.x, cell.y), heading | cell.eaten.min(65535) << 8]);
         }
         film.neutrophil_ends.push(film.neutrophils.len() as u32);
@@ -625,6 +645,9 @@ impl Drop<'_> {
         film.divided.push(self.born as f64);
         if self.model.growth.eats() {
             film.food.push(self.food);
+            if (film.food.len() - 1) % MAP_STRIDE != 0 {
+                return;
+            }
             let paces = self.paces();
             self.meals.push(
                 self.bacteria
@@ -633,6 +656,15 @@ impl Drop<'_> {
                     .collect(),
             );
         }
+    }
+}
+
+fn turn_back(angle: f64, across: bool, down: bool) -> f64 {
+    let turned = if across { PI - angle } else { angle };
+    if down {
+        -turned
+    } else {
+        turned
     }
 }
 

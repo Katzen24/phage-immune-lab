@@ -240,8 +240,9 @@ def create_server(page: Page | None = None) -> MCPServer:
     @server.tool(
         title="Run a virus inside a patient",
         description=(
-            "One human virus in one patient, with the cells it infects and the virus it sheds. The rates come from "
-            "published fits to patient data. For learning only: the warning must reach the user, and no answer may "
+            "One human virus in one patient. Influenza is a run of days in the airway, with the cells it infects "
+            "and the virus it sheds. HPV 16 is a run of years in a patch of skin or mucosa, layer by layer. The "
+            "rates come from published fits. For learning only: the warning must reach the user, and no answer may "
             "be presented as medical advice."
         ),
         annotations=MOVES_THE_PAGE,
@@ -249,16 +250,17 @@ def create_server(page: Page | None = None) -> MCPServer:
     def run_virus(
         virus: Annotated[str, Field(description=f"One of: {', '.join(views.CHOICES['body']['virus'])}")] = "influenza",
         days: Annotated[
-            int | None, Field(description="Length of the run, by default the length the paper covers", ge=1, le=2000)
+            int | None, Field(description="Length of the run, by default the length the paper covers", ge=1, le=4000)
         ] = None,
         blocked_percent: Annotated[
             float, Field(description="Share of the virus a treatment blocks, 0 for none", ge=0, le=100)
         ] = 0.0,
-        treatment_day: Annotated[float, Field(description="Day the treatment starts", ge=0, le=300)] = 2.0,
+        treatment_day: Annotated[float, Field(description="Day the treatment starts", ge=0, le=3000)] = 2.0,
         blocking: Annotated[
-            Literal["entry", "output"], Field(description="Whether it blocks cells being infected or virus being made")
+            Literal["entry", "output"],
+            Field(description="Whether it blocks cells being infected or virus being made. Influenza only"),
         ] = "output",
-        killer_cells: Annotated[bool, Field(description="Add a generic immune response")] = False,
+        killer_cells: Annotated[bool, Field(description="Add a generic immune response. Influenza only")] = False,
     ) -> dict[str, Any]:
         if virus not in views.CHOICES["body"]["virus"]:
             raise ToolError(f"virus must be one of {', '.join(views.CHOICES['body']['virus'])}")

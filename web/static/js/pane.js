@@ -1,23 +1,36 @@
 import { Board, planOf } from "./board.js";
 import { getBuffers, latestOnly } from "./api.js";
 import { field, viruses } from "./boot.js";
-import { CurveChart, fateLine, PhasePlot } from "./chart.js";
-import { CELL_FATES, DROP_RIVAL, FATES, KINDS, OUTCOMES } from "./colours.js";
+import { DROP_RIVAL, KINDS, OUTCOMES } from "./colours.js";
 import { Film } from "./film.js";
 import { amount, duration, element, swatch, whole } from "./format.js";
-import { OutcomeMap } from "./map.js";
-import { viewParams } from "./state.js";
+import { readTaps, viewParams } from "./state.js";
 import { fill } from "./text.js";
 import { Vessel } from "./vessel.js";
 
 const SECONDS = { drop: 40, culture: 16, rivals: 16, infection: 14, body: 16 };
 const ORDER = ["susceptible", "infected", "immune", "phages", "resistant", "rival"];
 const BODY_ORDER = ["target", "exposed", "shedding", "virus", "defence"];
+const SKIN_ORDER = [
+  "basal",
+  "parabasal",
+  "differentiated",
+  "surface",
+  "infected_basal",
+  "infected_parabasal",
+  "infected_differentiated",
+  "infected_surface",
+  "virus",
+  "defence",
+];
+const SKIN_CELLS = ["basal", "parabasal", "differentiated", "surface"];
+const SKIN_SICK = ["infected_basal", "infected_parabasal", "infected_differentiated", "infected_surface"];
+const kindOf = (state) => (viruses[state.body.virus] ?? {}).kind ?? "airway";
 const SPEEDS = ["0.1", "0.25", "0.5", "1", "2", "4"];
 const SPEED_NAMES = { 0.1: "1/10", 0.25: "1/4", 0.5: "1/2" };
 const MOST_MARKS = 12;
-const PAPER = { drop: [1400, 980], vessel: [1000, 1000] };
-const FLOORS = { culture: 0.1, rivals: 0.1, infection: 1, body: 1e-3 };
+const PAPER = { drop: [1200, 760], vessel: [1400, 880] };
+const FLOORS = { culture: 0.1, rivals: 0.1, infection: 1, body: 1e-3, skin: 1e-2 };
 const LEVEL_TITLES = {
   caution: "Read this result with caution",
   unreliable: "This result is probably wrong",
@@ -27,9 +40,10 @@ export const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matche
 export function viewTitle(state) {
   const own = state[state.mode];
   if (state.mode === "drop") {
-    if (own.rival) return own.phages ? "Two species, one meal, and phages" : "Two species, one meal";
-    if (own.phages && own.cells) return "Phages and white cells against bacteria";
-    if (own.phages) return "Phages against bacteria";
+    const phages = own.phages > 0 || readTaps(own.taps).some((tap) => tap.kind === "p");
+    if (own.rival) return phages ? "Two species, one meal, and phages" : "Two species, one meal";
+    if (phages && own.cells) return "Phages and white cells against bacteria";
+    if (phages) return "Phages against bacteria";
     if (own.cells) return "White cells against bacteria";
     return "Bacteria alone";
   }
@@ -69,7 +83,7 @@ const at = (values, share) => {
 const keyOf = (state) => JSON.stringify(viewParams(state, { look: false }));
 
 export class Pane {
-  constructor(viewports, plots, { onActivate, onTap, onPick, onChange, onTransport, onSpeed, onFocus, onStart, onReset, onLens }) {
+  constructor(viewports, { onActivate, onTap, onPick, onChange, onTransport, onSpeed, onFocus, onStart, onReset, onLens }) {
     Object.assign(this, { onTap, onChange, share: 0, playing: false, stale: false, elapsed: 0, marks: [], run: latestOnly() });
     this.box = element("div", undefined, "viewport");
     this.warning = element("details", undefined, "warning");
@@ -79,8 +93,7 @@ export class Pane {
     this.canvas.setAttribute("aria-label", "The drop seen from above. Click to add something, scroll or pinch to zoom, or turn on the magnifier.");
     this.scene = element("div", undefined, "scene");
     this.vesselCanvas = element("canvas", undefined, "vessel");
-    this.mainChart = element("div", undefined, "main-chart");
-    this.scene.append(this.vesselCanvas, this.mainChart);
+    this.scene.append(this.vesselCanvas);
     this.head = element("div", undefined, "view-title");
     this.verdict = element("div", undefined, "verdict");
     this.legend = element("div", undefined, "legend");
@@ -127,41 +140,12 @@ export class Pane {
     this.transport.append(this.play, this.reset, timeline, this.clock, tools);
     this.box.append(this.warning, this.view, this.transport);
     viewports.append(this.box);
-    this.plots = element("div", undefined, "plot-row");
-    plots.append(this.plots);
     this.film = new Film(this.canvas);
     this.vessel = new Vessel(this.vesselCanvas);
-    this.curves = new CurveChart(this.mainChart);
     this.slider.addEventListener("input", () => onTransport({ playing: false, share: this.slider.valueAsNumber / 1000 }));
     this.jump = (share) => onTransport({ playing: false, share });
     this.box.addEventListener("pointerdown", () => onActivate(this));
-    this.buildPlots(onPick);
     this.watchPointer();
-  }
-
-  buildPlots(onPick) {
-    const figure = (name, title, note, ...content) => {
-      const box = element("figure", undefined, name);
-      const caption = element("figcaption");
-      caption.append(element("b", title), element("span", note));
-      box.append(caption, ...content);
-      return box;
-    };
-    this.countBox = element("div");
-    this.countChart = new CurveChart(this.countBox);
-    this.fateBox = element("div", undefined, "fate-line");
-    const figures = element("div", undefined, "figures");
-    this.phaseBox = element("div");
-    this.phase = new PhasePlot(this.phaseBox);
-    this.mapBox = element("div");
-    const legend = element("div", undefined, "legend");
-    this.map = new OutcomeMap(this.mapBox, legend, (picked) => onPick(this, picked));
-    figures.append(
-      figure("counts", "Bacteria in the drop", "Line: this drop. Band: 8 out of 10 repeats. Dashes: the equations", this.countBox),
-      figure("phase", "Hunter and prey", "Each loop is one cycle", this.phaseBox),
-      figure("outcome", "Map of endings", "Every square is a full simulation. Click one", this.mapBox, legend),
-    );
-    this.plots.append(this.fateBox, figures);
   }
 
   watchPointer() {
@@ -256,7 +240,7 @@ export class Pane {
     this.problem.hidden = true;
     this.box.dataset.busy = "false";
     this.box.dataset.waiting = "true";
-    this.box.dataset.kind = this.plots.dataset.kind = state.mode;
+    this.box.dataset.kind = state.mode;
     this.head.textContent = viewTitle(state);
     this.plan.replaceChildren(...(state.mode === "drop" ? planOf(state.drop) : []).map((row) => element("li", row)));
     this.showWarning();
@@ -265,7 +249,6 @@ export class Pane {
     this.verdict.hidden = true;
     this.legend.replaceChildren();
     this.board.host.replaceChildren();
-    this.fateBox.replaceChildren();
     this.caption.textContent = "";
     this.clock.textContent = "";
     this.slider.value = 0;
@@ -336,17 +319,9 @@ export class Pane {
   present(state) {
     this.state = state;
     this.box.dataset.kind = state.mode;
-    this.plots.dataset.kind = state.mode;
     this.head.textContent = viewTitle(state);
     this.showWarning();
     if (!this.result || this.mode !== state.mode) return;
-    this.labels = null;
-    if (state.mode === "drop") this.showCounts();
-    else if (state.mode === "body") this.showBody();
-    else {
-      this.showCurves();
-      this.map.load(state).catch(() => {});
-    }
     this.caption.textContent = this.captionText();
     this.showSpeed();
     this.showMarks();
@@ -359,87 +334,21 @@ export class Pane {
     return steps[steps.length - 1];
   }
 
-  get peak() {
-    const { arrays } = this.result;
-    const names = this.mode === "body" ? BODY_ORDER : ["susceptible", "infected", "resistant", "rival", "phages", ...(this.mode === "infection" ? ["immune"] : [])];
-    return Math.max(...names.filter((name) => arrays[name]).map((name) => arrays[name].reduce((a, b) => Math.max(a, b), 0)));
-  }
-
-  showBody(shared = this.shared) {
-    this.shared = shared;
-    const { arrays } = this.result;
-    const floor = FLOORS.body;
-    const series = BODY_ORDER.filter((name) => arrays[name].some((v) => v >= floor)).map((name) => ({
-      label: KINDS[name].name,
-      colour: KINDS[name].colour,
-      values: Array.from(arrays[name]),
-      width: name === "virus" ? 2.8 : 2.2,
-    }));
-    const own = this.state.body;
-    const facts = viruses[own.virus] ?? {};
-    this.curves.show({
-      times: Array.from(arrays.day),
-      series,
-      logarithmic: this.state.look.scale === "log",
-      floor,
-      top: shared?.peak,
-      end: shared?.hours,
-      days: true,
-      marks: own.blocks > 0 ? [{ time: own.treat_day, label: "treatment" }] : [],
-      unit: facts.virus_unit ?? "",
-    });
-  }
-
-  showCounts() {
-    const { arrays } = this.result;
-    const total = Array.from(arrays.time, (_, i) => arrays.susceptible[i] + arrays.infected[i] + arrays.resistant[i] + arrays.rival[i]);
-    const list = (name) => ({ label: KINDS[name].name, colour: KINDS[name].colour, values: Array.from(arrays[name]), width: 1.6 });
-    const series = [{ label: "All bacteria", colour: "#e8edf5", values: total, width: 2.6 }];
-    for (const name of ["infected", "resistant", "rival"]) if (arrays[name].some((v) => v > 0)) series.push(list(name));
-    if (this.state.look.theory) series.push({ label: "Equations", colour: "#8494ad", values: Array.from(arrays.theory), dash: "5 5", width: 1.6 });
-    const band = this.state.look.theory ? { times: Array.from(arrays.band_time), low: Array.from(arrays.band_low), high: Array.from(arrays.band_high), colour: "#b8c7e0" } : null;
-    this.countChart.show({ times: Array.from(arrays.time), series, band, logarithmic: false });
-  }
-
-  showCurves(shared = this.shared) {
-    this.shared = shared;
-    const { arrays, meta } = this.result;
-    const own = this.state[this.mode];
-    const floor = FLOORS[this.mode];
-    const series = ORDER.filter((name) => arrays[name].some((v) => v >= floor)).map((name) => ({
-      label: this.mode === "rivals" && name === "susceptible" ? "First species" : KINDS[name].name,
-      colour: KINDS[name].colour,
-      values: Array.from(arrays[name]),
-      width: name === "phages" ? 2.8 : 2.2,
-    }));
-    const lines = [];
-    if (own.phages > 0 && meta.thresholds.proliferation) lines.push({ at: meta.thresholds.proliferation, label: "Bacteria that phages need to multiply", colour: KINDS.phages.colour });
-    const doses = own.phages > 0 ? Array.from({ length: own.doses ?? 1 }, (_, i) => own.start + i * (own.every ?? 0)) : [];
-    this.curves.show({
-      times: Array.from(arrays.time),
-      series,
-      logarithmic: this.state.look.scale === "log",
-      floor,
-      top: shared?.peak,
-      end: shared?.hours,
-      lines,
-      marks: doses.map((time, i) => ({ time, label: i ? "" : "phages in" })),
-      unit: this.mode === "infection" ? "per gram of lung" : "per mL",
-    });
-    const bacteria = Array.from(arrays.time, (_, i) => arrays.susceptible[i] + arrays.infected[i] + arrays.resistant[i]);
-    this.phase.show({ x: bacteria, y: Array.from(arrays.phages), floor, colour: KINDS.phages.colour });
-  }
-
   captionText() {
     if (this.mode === "drop") {
       const { thinning } = this.result.meta;
       const times = Math.round(this.film.phageSize);
-      const parts = [fill("The whole drop: {w} by {h} µm, {d} µm deep. What leaves on one side comes back on the other.", { w: field.width, h: field.height, d: field.depth })];
+      const parts = [fill("The whole drop: {w} by {h} µm, {d} µm deep. The edge of the picture is a wall: nothing leaves, everything bounces back.", { w: field.width, h: field.height, d: field.depth })];
       if (this.result.arrays.phages.some((value) => value > 0)) parts.push(times > 1 ? fill("Every gold speck is a phage of the simulation, drawn about {n} times larger than it is.", { n: times }) : "Phages are drawn at their real size.");
       if (thinning > 1) parts.push(fill("Only 1 phage in {n} is drawn.", { n: thinning }));
       return parts.join(" ");
     }
-    if (this.mode === "body") return "The patch of tissue follows the curves: every cell drawn stands for a share of the cells in the model.";
+    if (this.mode === "body") {
+      const kind = kindOf(this.state);
+      if (kind === "skin") return "A slice of the epithelium: dividing cells at the bottom, the surface at the top. Orange cells carry the virus, and the share of them in each layer is the share the equations give.";
+      if (kind === "blood") return "A drop of blood: each round cell stands for a share of the CD4 cells in the model. Grey means the virus is inside, orange means the cell is making virus, dark means it is dead.";
+      return "The lining of the airway: each cell stands for a share of the cells in the model. Grey means infected and silent, orange means shedding virus, dark means dead. The specks above are free virus.";
+    }
     return "The drawing follows the curves on a logarithmic scale: ten times more means a few more dots.";
   }
 
@@ -471,13 +380,8 @@ export class Pane {
     const now = this.share * this.hours;
     if (document.activeElement !== this.slider || this.playing) this.slider.value = 1000 * this.share;
     this.clock.textContent = this.clockAt(this.share);
-    (this.mode === "drop" ? this.countChart : this.curves).setTime(now);
-    if (this.mode !== "drop") this.phase.setShare(this.share);
     const count = (name, share = this.share) => at(arrays[name], share);
     if (this.mode === "drop") this.board.show(this, count);
-    const fates = { lysed: count("lysed"), eaten: count("eaten"), washed: arrays.washed ? count("washed") : 0, alive: count("susceptible") + count("infected") + count("resistant") + (arrays.rival ? count("rival") : 0) };
-    const shown = this.mode === "culture" ? ["lysed", "washed", "alive"] : ["lysed", "eaten", "alive"];
-    fateLine(this.fateBox, shown.map((name) => ({ label: FATES[name].name, colour: FATES[name].colour, value: fates[name] })));
     const present = ORDER.filter((name) => arrays[name].some((v) => v > 0) && !(this.mode === "culture" && name === "immune"));
     const write = this.mode === "drop" ? whole : amount;
     const tiny = this.mode === "drop" ? 0.5 : FLOORS[this.mode];
@@ -506,16 +410,35 @@ export class Pane {
     const now = this.share * this.hours;
     if (document.activeElement !== this.slider || this.playing) this.slider.value = 1000 * this.share;
     this.clock.textContent = this.clockAt(this.share);
-    this.curves.setTime(now);
     const count = (name) => at(arrays[name], this.share);
-    const start = this.state.body.target;
-    const rows = { died: count("died"), shedding: count("shedding") + count("exposed"), healthy: Math.max(0, start - count("caught")) };
-    fateLine(this.fateBox, ["died", "shedding", "healthy"].map((name) => ({ label: CELL_FATES[name].name, colour: CELL_FATES[name].colour, value: rows[name] })));
+    if (kindOf(this.state) === "skin") return this.setSkinShare(count);
     const present = BODY_ORDER.filter((name) => arrays[name].some((v) => v > 0));
     this.legend.replaceChildren(
       ...present.map((name) => {
         const item = swatch(KINDS[name].colour, `${KINDS[name].name} `);
         item.append(element("b", amount(count(name) < FLOORS.body ? 0 : count(name))));
+        return item;
+      }),
+    );
+    const done = this.share >= 1 || (meta.cleared_at !== null && now >= meta.cleared_at);
+    this.verdict.hidden = !done;
+    const name = `${this.key}:${meta.cleared_at}`;
+    if (done && this.verdict.dataset.name !== name) {
+      const text = meta.cleared_at !== null ? fill("Virus gone on day {n}", { n: Math.round(meta.cleared_at) }) : "Virus still there";
+      this.verdict.replaceChildren(swatch(KINDS.virus.colour, text));
+      this.verdict.dataset.name = name;
+    }
+    this.showPlay();
+  }
+
+  setSkinShare(count) {
+    const { meta } = this.result;
+    const now = this.share * this.hours;
+    const present = SKIN_ORDER.filter((name) => (this.result.arrays[name] ?? []).some((v) => v > 0));
+    this.legend.replaceChildren(
+      ...present.map((name) => {
+        const item = swatch(KINDS[name].colour, `${KINDS[name].name} `);
+        item.append(element("b", amount(count(name) < FLOORS.skin ? 0 : count(name))));
         return item;
       }),
     );
@@ -568,12 +491,35 @@ export class Pane {
     const { arrays } = this.result;
     const own = this.state[this.mode];
     const count = (name) => at(arrays[name], share);
+    if (this.mode === "body" && kindOf(this.state) === "skin") {
+      const part = (name, healthy) => {
+        const sick = count(name);
+        const whole = sick + count(healthy);
+        return whole > 0 ? sick / whole : 0;
+      };
+      return { kind: "skin", levels: {
+        floor: FLOORS.skin,
+        virusKind: own.virus,
+        basalShare: part("infected_basal", "basal"),
+        parabasalShare: part("infected_parabasal", "parabasal"),
+        middleShare: part("infected_differentiated", "differentiated"),
+        surfaceShare: part("infected_surface", "surface"),
+        virus: count("virus"),
+        defence: count("defence"),
+        defenceShare: own.killing > 0 ? Math.min(1, count("defence") / 1e5) : 0,
+      } };
+    }
     if (this.mode === "body") {
       const start = Math.max(own.target, 1e-9);
-      return { kind: "body", levels: {
+      const alive = Math.max(1e-12, count("target") + count("exposed") + count("shedding"));
+      const blood = kindOf(this.state) === "blood";
+      return { kind: kindOf(this.state), levels: {
         floor: FLOORS.body,
-        infectedShare: (count("shedding") + count("exposed")) / start,
-        deadShare: Math.min(1, count("died") / start),
+        virusKind: own.virus,
+        crowd: Math.min(1, alive / start),
+        exposedShare: Math.min(1, count("exposed") / (blood ? alive : start)),
+        sheddingShare: Math.min(1, count("shedding") / (blood ? alive : start)),
+        deadShare: blood ? 0 : Math.min(1, count("died") / start),
         virus: count("virus"),
         defence: count("defence"),
         defenceShare: own.defence ? Math.min(1, count("defence") / 1e4) : 0,
@@ -607,7 +553,7 @@ export class Pane {
     this.scale.replaceChildren(...(seen < 99 ? [element("span", `${seen}% of the drop in view`)] : []), bar, `${size} µm`);
   }
 
-  async image() {
+  image() {
     const drop = this.mode === "drop";
     const top = drop ? 46 : 0;
     const width = drop ? this.canvas.clientWidth : this.view.clientWidth;
@@ -620,16 +566,7 @@ export class Pane {
     pen.fillStyle = "#0b0f18";
     pen.fillRect(0, 0, width, height + 40);
     if (drop) pen.drawImage(this.canvas, 0, top, width, height - top);
-    else {
-      const frame = this.view.getBoundingClientRect();
-      const place = (node) => {
-        const box = node.getBoundingClientRect();
-        return [box.left - frame.left, box.top - frame.top, box.width, box.height];
-      };
-      if (this.vesselCanvas.clientWidth) pen.drawImage(this.vesselCanvas, ...place(this.vesselCanvas));
-      const svg = this.mainChart.querySelector("svg");
-      if (svg) pen.drawImage(await picture(svg), ...place(this.mainChart));
-    }
+    else if (this.vesselCanvas.clientWidth) pen.drawImage(this.vesselCanvas, 0, 0, width, height);
     const write = (text, x, y, font, colour = "#e8edf5") => {
       pen.font = `${font} "Segoe UI", Inter, system-ui, sans-serif`;
       pen.fillStyle = colour;
@@ -658,19 +595,4 @@ export class Pane {
     }
     return copy;
   }
-}
-
-async function picture(svg) {
-  const copy = svg.cloneNode(true);
-  const originals = [svg, ...svg.querySelectorAll("*")];
-  [copy, ...copy.querySelectorAll("*")].forEach((node, i) => {
-    const look = getComputedStyle(originals[i]);
-    for (const name of ["fill", "stroke", "stroke-width", "stroke-linejoin", "paint-order", "stroke-dasharray", "font-size", "font-family", "font-weight", "opacity"]) {
-      node.style.setProperty(name, look.getPropertyValue(name));
-    }
-  });
-  const image = new Image();
-  image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(new XMLSerializer().serializeToString(copy))}`;
-  await image.decode();
-  return image;
 }

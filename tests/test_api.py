@@ -97,7 +97,7 @@ def test_bad_requests_get_a_readable_error(client: FlaskClient, query: str) -> N
 def test_the_warning_travels_with_the_numbers(client: FlaskClient) -> None:
     assert client.get("/api/summary?mode=infection").json["warning"]["level"] == "caution"
     assert client.get("/api/summary?mode=infection&hours=240").json["warning"]["level"] == "unreliable"
-    assert client.get("/api/summary?mode=drop&stick=30").json["warning"]["level"] == "unreliable"
+    assert client.get("/api/summary?mode=drop&phages=8&stick=30").json["warning"]["level"] == "unreliable"
     assert client.get("/api/summary?mode=drop").json["warning"] is None
 
 
@@ -169,7 +169,7 @@ def test_a_virus_payload_carries_cells_and_virus(client: FlaskClient) -> None:
 
 def test_the_page_offers_every_virus(client: FlaskClient) -> None:
     page = client.get("/").text
-    for name in ("influenza", "influenza-plain", "hiv"):
+    for name in ("influenza", "hiv", "hpv"):
         assert f'value="{name}"' in page
 
 
@@ -184,7 +184,9 @@ def test_every_mode_opens_with_numbers_the_engine_accepts(client: FlaskClient) -
 def test_the_food_map_has_one_value_per_square(client: FlaskClient) -> None:
     meta, arrays = unpack(client.get("/api/run?mode=drop&minutes=40").data)
     across, down = meta["food_map"]
-    assert len(arrays["food_map"]) == across * down * len(arrays["time"])
+    stride = meta["food_map_stride"]
+    frames = -(-len(arrays["time"]) // stride)
+    assert len(arrays["food_map"]) == across * down * frames
 
 
 def test_the_food_map_is_left_out_when_room_sets_the_limit(client: FlaskClient) -> None:

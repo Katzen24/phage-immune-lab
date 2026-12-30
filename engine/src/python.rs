@@ -6,6 +6,11 @@ use crate::body::{
     self, Body, Defence, Exposure, History, Treatment, CAUGHT, DEFENCE, DIED, EXPOSED, SHEDDING, TARGET, VIRUS,
 };
 use crate::drop::{self, Incident, Recording, Settings, Tap, VOLUME_ML};
+use crate::epithelium::{
+    self, Barrier, Epithelium, Seeding, DEFENCE as SKIN_DEFENCE, DIFFERENTIATED, ENTERED, GROWN, INFECTED_BASAL,
+    INFECTED_DIFFERENTIATED, INFECTED_PARABASAL, INFECTED_SURFACE, KILLED, PARABASAL, SHED, SLOUGHED, SURFACE,
+    VIRUS as SKIN_VIRUS,
+};
 use crate::error::EngineError;
 use crate::food;
 use crate::gillespie::{self, Counts, Setup};
@@ -15,8 +20,9 @@ use crate::model::{
 };
 use crate::outcome::{self, classify, Case};
 use crate::population::{simulate, Series};
-use crate::reliability::{assess, assess_body, drop_facts, Facts, Setting, Verdict};
-use crate::render::{self, chart_picture, drop_picture, Line};
+use crate::reliability::{assess, assess_body, assess_epithelium, drop_facts, Facts, Setting, Verdict};
+use crate::render::drop_picture;
+use crate::scene::{scene_picture, Scene};
 use crate::{theory, validation};
 
 type Payload<'py> = (Bound<'py, PyDict>, Bound<'py, PyBytes>);
@@ -321,6 +327,7 @@ fn drop_film<'py>(
     meta.set_item("sterile_share", chance.sterile_share)?;
     meta.set_item("born", film.born)?;
     meta.set_item("food_map", (food::COLUMNS, food::ROWS))?;
+    meta.set_item("food_map_stride", drop::MAP_STRIDE)?;
     let uses_phages = doses.iter().any(|d| d.target == Target::Phage && d.amount > 0.0);
     trust(&meta, assess(model, &drop_facts(settings.duration, film.born as f64, alive == 0.0, uses_phages)))?;
     thresholds(&meta, model, density(settings.neutrophils))?;
@@ -376,7 +383,7 @@ fn winner_map(py: Python<'_>, cases: Vec<(Spec, Vec<RawDose>)>, duration: f64) -
 }
 
 #[pyfunction]
-#[pyo3(signature = (spec, doses, duration, floor, width, height, labels))]
+#[pyo3(signature = (spec, doses, duration, floor, width, height, place))]
 #[allow(clippy::too_many_arguments)]
 fn chart_pixels<'py>(
     py: Python<'py>,
@@ -386,21 +393,44 @@ fn chart_pixels<'py>(
     floor: f64,
     width: usize,
     height: usize,
-    labels: bool,
+    place: &str,
 ) -> PyResult<Bound<'py, PyBytes>> {
     check_size(width, height)?;
     let series = run_series(&spec, &dose_list(doses)?, duration, 400)?;
-    let mut lines = vec![
-        Line { name: "SENSITIVE", colour: render::SUSCEPTIBLE, values: series.column(SUSCEPTIBLE) },
-        Line { name: "INFECTED", colour: render::INFECTED, values: series.infected() },
-        Line { name: "RESISTANT", colour: render::RESISTANT, values: series.column(RESISTANT) },
-        Line { name: "RIVAL", colour: render::RIVAL, values: series.column(RIVAL) },
-        Line { name: "PHAGES", colour: render::PHAGE, values: series.column(PHAGE) },
-        Line { name: "WHITE CELLS", colour: render::IMMUNE, values: series.column(IMMUNE) },
-    ];
-    lines.retain(|line| line.values.iter().any(|v| *v >= floor));
-    let canvas = chart_picture(&series.times, &lines, floor, width, height, labels);
-    Ok(PyBytes::new(py, &canvas.bytes()))
+    let column = |index: usize| series.column(index);
+    let (sick, phages) = (series.infected(), column(PHAGE));
+    let frame = telling(&sick, &phages);
+    let at = |values: &[f64]| values.get(frame).copied().unwrap_or(0.0);
+    let scene = if place == "lung" {
+        Scene::Lung {
+            bacteria: at(&column(SUSCEPTIBLE)),
+            infected: at(&sick),
+            resistant: at(&column(RESISTANT)),
+            phages: at(&phages),
+            immune: at(&column(IMMUNE)),
+            floor,
+        }
+    } else {
+        let food = at(&column(NUTRIENT));
+        Scene::Flask {
+            bacteria: at(&column(SUSCEPTIBLE)),
+            infected: at(&sick),
+            resistant: at(&column(RESISTANT)),
+            rival: at(&column(RIVAL)),
+            phages: at(&phages),
+            food: (food / column(NUTRIENT).iter().copied().fold(1e-12, f64::max)).clamp(0.0, 1.0),
+            floor,
+        }
+    };
+    Ok(PyBytes::new(py, &scene_picture(&scene, width, height).bytes()))
+}
+
+fn telling(first: &[f64], second: &[f64]) -> usize {
+    let best = first.iter().zip(second).enumerate().max_by(|(_, (a, b)), (_, (c, d))| (*a + *b).total_cmp(&(*c + *d)));
+    match best {
+        Some((frame, (a, b))) if a + b > 0.0 => frame,
+        _ => first.len() / 2,
+    }
 }
 
 #[pyfunction]
@@ -514,7 +544,125 @@ fn body_course<'py>(py: Python<'py>, spec: BodySpec, days: f64, points: usize) -
         .finish(py, meta)
 }
 
+struct SkinSpec {
+    tissue: Epithelium,
+    seeding: Seeding,
+}
+
+impl<'py> FromPyObject<'_, 'py> for SkinSpec {
+    type Error = PyErr;
+
+    fn extract(object: Borrowed<'_, 'py, PyAny>) -> PyResult<Self> {
+        let spec = object.cast::<PyDict>()?;
+        let spec = &*spec;
+        let barrier = if spec.contains("barrier_day")? {
+            Some(Barrier { day: need(spec, "barrier_day")?, blocks_entry: need(spec, "blocks_entry")? })
+        } else {
+            None
+        };
+        let tissue = Epithelium {
+            basal: need(spec, "basal")?,
+            basal_growth: need(spec, "basal_growth")?,
+            parabasal_growth: need(spec, "parabasal_growth")?,
+            upper_growth: maybe(spec, "upper_growth")?,
+            basal_factor: need(spec, "basal_factor")?,
+            parabasal_factor: need(spec, "parabasal_factor")?,
+            basal_bias: maybe(spec, "basal_bias")?,
+            parabasal_bias: need(spec, "parabasal_bias")?,
+            migration: need(spec, "migration")?,
+            shedding: need(spec, "shedding")?,
+            infection: need(spec, "infection")?,
+            burst: need(spec, "burst")?,
+            clearance: need(spec, "clearance")?,
+            killing: maybe(spec, "killing")?,
+            immune_growth: maybe(spec, "immune_growth")?,
+            immune_start: maybe(spec, "immune_start")?,
+            extinction: maybe(spec, "extinction")?,
+            barrier,
+        };
+        let seeding = Seeding { basal: maybe(spec, "start_infected")?, virus: maybe(spec, "start_virus")? };
+        Ok(Self { tissue, seeding })
+    }
+}
+
 #[pyfunction]
+fn epithelium_course<'py>(py: Python<'py>, spec: SkinSpec, days: f64, points: usize) -> PyResult<Payload<'py>> {
+    let tissue = spec.tissue;
+    let run = py.detach(|| epithelium::simulate(&tissue, &spec.seeding, days, points)).map_err(PyErr::from)?;
+    let meta = PyDict::new(py);
+    let last = run.last();
+    let infected_now = epithelium::infected(last);
+    meta.set_item("peak", run.peak)?;
+    meta.set_item("peak_day", run.peak_day)?;
+    meta.set_item("cleared_at", run.cleared_at)?;
+    meta.set_item("steps", run.steps)?;
+    meta.set_item("caught", last[ENTERED] + last[GROWN])?;
+    meta.set_item("infected_now", infected_now)?;
+    meta.set_item("basal_share", last[INFECTED_BASAL] / tissue.basal.max(f64::MIN_POSITIVE))?;
+    let busiest = run.layers.iter().map(|y| tissue.virions_per_day(y[INFECTED_SURFACE])).fold(0.0, f64::max);
+    meta.set_item("virions_per_day", busiest)?;
+    meta.set_item("ledger_error", run.ledger_error())?;
+    trust(&meta, assess_epithelium(&tissue, days, run.cleared_at.is_some()))?;
+    let column = |index| run.column(index);
+    Buffers::default()
+        .floats("day", &run.days)
+        .floats("basal", &run.basal(tissue.basal))
+        .floats("parabasal", &column(PARABASAL))
+        .floats("differentiated", &column(DIFFERENTIATED))
+        .floats("surface", &column(SURFACE))
+        .floats("infected_basal", &column(INFECTED_BASAL))
+        .floats("infected_parabasal", &column(INFECTED_PARABASAL))
+        .floats("infected_differentiated", &column(INFECTED_DIFFERENTIATED))
+        .floats("infected_surface", &column(INFECTED_SURFACE))
+        .floats("virus", &column(SKIN_VIRUS))
+        .floats("defence", &column(SKIN_DEFENCE))
+        .floats("entered", &column(ENTERED))
+        .floats("grown", &column(GROWN))
+        .floats("shed", &column(SHED))
+        .floats("sloughed", &column(SLOUGHED))
+        .floats("killed", &column(KILLED))
+        .finish(py, meta)
+}
+
+#[pyfunction]
+fn epithelium_pixels<'py>(
+    py: Python<'py>,
+    spec: SkinSpec,
+    days: f64,
+    floor: f64,
+    width: usize,
+    height: usize,
+) -> PyResult<Bound<'py, PyBytes>> {
+    check_size(width, height)?;
+    let run = epithelium::simulate(&spec.tissue, &spec.seeding, days, 400)?;
+    let sick: Vec<f64> = run.layers.iter().map(epithelium::infected).collect();
+    let frame = telling(&sick, &run.column(SKIN_VIRUS));
+    let layers = run.layers[frame];
+    let part = |ill: usize, healthy: f64| {
+        let whole = layers[ill] + healthy;
+        if whole > 0.0 {
+            (layers[ill] / whole).clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    };
+    let scene = Scene::Skin {
+        layers: [
+            part(INFECTED_SURFACE, layers[SURFACE]),
+            part(INFECTED_DIFFERENTIATED, layers[DIFFERENTIATED]),
+            part(INFECTED_PARABASAL, layers[PARABASAL]),
+            part(INFECTED_BASAL, (spec.tissue.basal - layers[INFECTED_BASAL]).max(0.0)),
+        ],
+        virus: layers[SKIN_VIRUS],
+        guards: if spec.tissue.killing > 0.0 { layers[SKIN_DEFENCE] } else { 0.0 },
+        floor,
+    };
+    Ok(PyBytes::new(py, &scene_picture(&scene, width, height).bytes()))
+}
+
+#[pyfunction]
+#[pyo3(signature = (spec, days, floor, width, height, place))]
+#[allow(clippy::too_many_arguments)]
 fn body_pixels<'py>(
     py: Python<'py>,
     spec: BodySpec,
@@ -522,19 +670,24 @@ fn body_pixels<'py>(
     floor: f64,
     width: usize,
     height: usize,
-    labels: bool,
+    place: &str,
 ) -> PyResult<Bound<'py, PyBytes>> {
     check_size(width, height)?;
     let run = body::simulate(&spec.body, &spec.exposure, days, 400)?;
-    let mut lines = vec![
-        Line { name: "TARGET CELLS", colour: render::SUSCEPTIBLE, values: run.column(TARGET) },
-        Line { name: "INFECTED", colour: render::INFECTED, values: run.column(SHEDDING) },
-        Line { name: "VIRUS", colour: render::PHAGE, values: run.column(VIRUS) },
-        Line { name: "DEFENCE", colour: render::IMMUNE, values: run.column(DEFENCE) },
-    ];
-    lines.retain(|line| line.values.iter().any(|v| *v >= floor));
-    let canvas = chart_picture(&run.days, &lines, floor, width, height, labels);
-    Ok(PyBytes::new(py, &canvas.bytes()))
+    let frame = telling(&run.column(SHEDDING), &run.column(VIRUS));
+    let step = run.courses[frame];
+    let start = spec.exposure.target.max(f64::MIN_POSITIVE);
+    let sick = ((step[EXPOSED] + step[SHEDDING]) / start).clamp(0.0, 1.0);
+    let dead = (step[DIED] / start).clamp(0.0, 1.0);
+    let guards = if spec.body.defence.is_some() { step[DEFENCE] } else { 0.0 };
+    let alive = step[TARGET] + step[EXPOSED] + step[SHEDDING];
+    let scene = if place == "blood" {
+        let sick = if alive > 0.0 { (step[EXPOSED] + step[SHEDDING]) / alive } else { 0.0 };
+        Scene::Blood { sick, crowd: alive / start, virus: step[VIRUS], guards, floor }
+    } else {
+        Scene::Airway { sick, dead, virus: step[VIRUS], guards, floor }
+    };
+    Ok(PyBytes::new(py, &scene_picture(&scene, width, height).bytes()))
 }
 
 #[pyfunction]
@@ -568,5 +721,7 @@ fn phage_engine(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(drop_pixels, module)?)?;
     module.add_function(wrap_pyfunction!(body_course, module)?)?;
     module.add_function(wrap_pyfunction!(body_pixels, module)?)?;
+    module.add_function(wrap_pyfunction!(epithelium_course, module)?)?;
+    module.add_function(wrap_pyfunction!(epithelium_pixels, module)?)?;
     module.add_function(wrap_pyfunction!(validate, module)?)
 }

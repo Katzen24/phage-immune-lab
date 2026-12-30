@@ -81,7 +81,8 @@ export class Controls {
       picture.src = `api/examples/${id}.png`;
       picture.alt = "";
       picture.loading = "lazy";
-      picture.width = picture.height = 88;
+      picture.width = 112;
+      picture.height = 70;
       button.append(picture, element("span", title));
       button.addEventListener("click", () => openLink(link));
       document.querySelector(`.examples[data-mode="${new URLSearchParams(link).get("mode")}"]`).append(button);
@@ -104,6 +105,8 @@ export class Controls {
       node.hidden = !(state[group][key] > Number(wanted));
     }
     byId("undo-tap").disabled = byId("clear-taps").disabled = !state.drop.taps;
+    const kind = viruses[state.body.virus]?.kind ?? "airway";
+    for (const node of document.querySelectorAll("[data-virus-kind]")) node.hidden = !node.dataset.virusKind.split(" ").includes(kind);
     this.virusFacts(state);
     this.phageFacts(state);
     this.hints(state);
@@ -149,16 +152,46 @@ export class Controls {
     const key = `${chosen}:${changed.join()}`;
     if (!host || host.dataset.virus === key) return;
     host.dataset.virus = key;
-    const banner = element("p", "Educational model of a published fit. It cannot be used for any medical decision.", "banner");
-    const where = element("p");
-    where.append(element("b", `Source: `), entry.source ?? "");
-    const link = element("a", entry.link ?? "");
-    link.href = entry.link ?? "#";
-    link.target = "_blank";
-    link.rel = "noreferrer";
+    const paper = (href, text) => {
+      const link = element("a", text);
+      link.href = href ?? "#";
+      link.target = "_blank";
+      link.rel = "noreferrer";
+      return link;
+    };
+    const line = (label, text) => {
+      const node = element("p");
+      node.append(element("b", `${label}: `), text ?? "");
+      return node;
+    };
+    const stages = element("ol", undefined, "stages");
+    for (const stage of entry.stages ?? []) {
+      const item = element("li");
+      item.append(element("b", stage.title ?? ""), element("span", stage.note ?? ""), element("small", stage.source ?? ""));
+      stages.append(item);
+    }
     const gaps = element("ul");
     gaps.append(...(entry.gaps ?? []).map((gap) => element("li", gap)));
-    const parts = [banner, element("p", entry.note ?? ""), where, link];
+    const parts = [
+      element("p", "Educational model of a published fit. It cannot be used for any medical decision.", "banner"),
+      line("Where it lives", entry.home),
+      line("The door it uses", entry.door),
+      line("How fast", entry.speed),
+      element("p", "How it infects a cell, step by step:"),
+      stages,
+      element("p", entry.note ?? ""),
+      line("Source", entry.source),
+      paper(entry.link, entry.link ?? ""),
+    ];
+    if ((entry.reading ?? []).length) {
+      const more = element("ul");
+      for (const { title, link } of entry.reading) {
+        const item = element("li");
+        item.append(paper(link, title));
+        more.append(item);
+      }
+      parts.push(element("p", "Also used here:"), more);
+    }
     if (changed.length) parts.push(element("p", fill("You changed {n} of the published numbers. They are no longer the ones in the paper.", { n: changed.length }), "banner"));
     parts.push(element("p", "What is missing or uncertain:"), gaps);
     host.replaceChildren(...parts);
@@ -167,7 +200,6 @@ export class Controls {
   hints(state) {
     const { drop, culture, rivals, body, infection } = state;
     const texts = {
-      "drop.phages": drop.phages ? "" : "None in this drop.",
       "drop.cells": drop.cells ? "As crowded as badly inflamed tissue." : "None: like a test tube.",
       "drop.stick": this.meeting(drop.stick, drop.bacteria / 1.4e-7),
       "drop.rival": drop.rival ? "They eat the same food. The phages ignore them." : "None: only one species.",
@@ -194,9 +226,30 @@ export class Controls {
       "body.eclipse": body.eclipse ? "" : "0 means a cell sheds virus the moment it is infected.",
       "body.supply": body.supply ? "" : "No new cells arrive: the infection ends when it runs out of them.",
       "body.days": fill("{n} days of illness.", { n: body.days }),
+      "body.seeded": body.seeded ? "" : "None: the patch only starts if virions land on it.",
+      "body.virions": body.virions ? "" : "None landing: the patch only starts from cells already infected.",
+      "body.basal": fill("About {n} cells in the whole patch once the layers are full.", { n: amount(this.layers(body)) }),
+      "body.killing": body.killing ? "" : "0 means nothing kills infected cells: the infection never ends.",
+      "body.immune_growth": body.immune_growth ? "" : "The defence never grows: it stays at its first value.",
+      "body.guards": body.guards ? "" : "The defence starts from nothing and has to build up.",
+      "body.burst": fill("One shed surface cell frees {n} virions.", { n: amount(body.burst) }),
+      "body.mucus": fill("Half of the free virions are gone every {time}.", { time: duration((24 * Math.LN2) / body.mucus) }),
+      "body.reach": "Published as a calibrated rate, not measured in a patient.",
+      "body.upper_growth": body.upper_growth ? "Healthy upper cells never divide: only infected ones do." : "The upper layers stop dividing, as healthy skin does.",
+      "body.parabasal_bias": "Negative: a dividing cell in that layer tends to send its children upwards.",
+      "body.surface_loss": fill("A surface cell lasts about {time}.", { time: duration(24 / body.surface_loss) }),
+      "body.migration": fill("A cell takes about {time} to climb one layer.", { time: duration(24 / body.migration) }),
     };
     document.querySelector('label[for="drop-room"]').textContent = drop.limit === "food" ? "Enough for this many divisions" : "Room for this many bacteria";
     for (const { group, key, hint } of this.sliders) hint.textContent = texts[`${group}.${key}`] ?? "";
+  }
+
+  layers(body) {
+    const loss = -body.parabasal_growth * body.parabasal_bias;
+    const parabasal = loss > 0 ? (body.basal_growth * body.basal) / loss : 0;
+    const differentiated = body.migration > 0 ? (body.parabasal_growth * (1 - body.parabasal_bias) * parabasal) / body.migration : 0;
+    const surface = body.surface_loss > 0 ? (body.migration * differentiated) / body.surface_loss : 0;
+    return body.basal + parabasal + differentiated + surface;
   }
 
   floor(doubling, half, flow) {

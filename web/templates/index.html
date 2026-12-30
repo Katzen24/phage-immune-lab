@@ -28,7 +28,7 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='vendor/katex/katex.min.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
-<body data-mode="drop" data-tab="controls" data-left="open" data-info="closed" data-strip="open" data-focus="false" data-compare="false" data-learning="false" data-busy="true">
+<body data-mode="drop" data-stage="setup" data-tab="view" data-settings="closed" data-left="open" data-focus="false" data-compare="false" data-learning="false" data-busy="true">
 <header class="bar">
   <h1>Phage Immune Lab</h1>
   <nav class="modes" aria-label="Simulation">
@@ -41,7 +41,6 @@
   <div class="actions">
     <button type="button" id="learn">Learn</button>
     <button type="button" id="compare">Compare</button>
-    <button type="button" id="share">Share</button>
     <button type="button" id="export">Export</button>
     <button type="button" id="agents">Agents</button>
     <button type="button" id="accuracy">Accuracy</button>
@@ -49,38 +48,45 @@
   </div>
 </header>
 
+<div id="runbar" aria-label="This run">
+  <strong id="run-title"></strong>
+  <div id="tabs" role="tablist" aria-label="What to show">
+    <button type="button" role="tab" data-tab="view">Simulation</button>
+    <button type="button" role="tab" data-tab="info">Information</button>
+  </div>
+  <div class="run-tools">
+    <button type="button" id="settings-toggle" title="Change the settings of this run (C)" aria-expanded="false">Settings</button>
+    <button type="button" id="run-export">Export</button>
+    <button type="button" id="run-compare">Compare</button>
+    <button type="button" id="run-accuracy">Accuracy</button>
+    <button type="button" id="back-to-setup" title="Clear the run and go back to the settings (R)">New run</button>
+  </div>
+</div>
+
 <main>
   <div id="viewports">
     <button type="button" id="left-toggle" class="edge" title="Hide or show the controls (C)" aria-label="Controls" aria-expanded="true"></button>
   </div>
-  <div id="tabs" role="tablist" aria-label="Panel">
-    <button type="button" role="tab" data-tab="explain">Info</button>
-    <button type="button" role="tab" data-tab="controls">Controls</button>
-    <button type="button" role="tab" data-tab="plots">Plots</button>
-  </div>
-  <section id="plots" data-panel="plots" aria-label="Plots">
-    <button type="button" id="strip-toggle" title="Hide or show the curves (P)" aria-expanded="true"></button>
-  </section>
-
   <aside class="controls" data-panel="controls" aria-label="Controls">
     <section id="versus">
       <div id="sides" class="segmented" role="group" aria-label="Side"><button type="button" data-side="0">Left</button><button type="button" data-side="1">Right</button></div>
       <p class="hint">The controls change the experiment you choose here, or the one you touch.</p>
-      <label class="check"><input type="checkbox" id="same-scale"> Draw both with the same axes</label>
     </section>
 
     <section data-for="drop">
       <h2>Famous scenes</h2>
       <div class="examples" data-mode="drop"></div>
+      <h2>Phages</h2>
+      <p class="hint">A drop starts without phages. This button drops twenty of them into the middle at the moment you are watching.</p>
+      <button type="button" id="add-phages" class="primary">Add 20 phages now</button>
       <h2>Touch the drop to add</h2>
       <div id="tools" class="segmented" role="group" aria-label="What to add"><button type="button" data-tool="p">20 phages</button><button type="button" data-tool="b">10 bacteria</button><button type="button" data-tool="w">1 white cell</button></div>
       <div class="pair"><button type="button" id="undo-tap">Undo the last</button><button type="button" id="clear-taps">Remove all</button></div>
       <button type="button" id="another">Another run, same start</button>
       <h2>Who is in the drop</h2>
-      {{ slider("drop.bacteria", "Bacteria", 0, 250) }}
-      {{ slider("drop.phages", "Phages", 0, 500) }}
-      {{ slider("drop.cells", "White cells", 0, 12) }}
-      {{ slider("drop.rival", "Rival bacteria, another species", 0, 100) }}
+      {{ slider("drop.bacteria", "Bacteria", 0, 400) }}
+      {{ slider("drop.cells", "White cells", 0, 19) }}
+      {{ slider("drop.rival", "Rival bacteria, another species", 0, 160) }}
       <h2>The food</h2>
       {{ segmented("drop.limit", "What stops the bacteria", [("food", "Food runs out"), ("room", "Only space")]) }}
       {{ slider("drop.room", "Enough for this many divisions", 40, 450, 5) }}
@@ -98,7 +104,7 @@
         {{ slider("drop.doubling", "Minutes to divide", 12, 240) }}
         {{ slider("drop.rival_doubling", "Minutes for a rival to divide", 12, 240) }}
         {{ slider("drop.mutation", "Resistant mutants, % of divisions", 0, 10, 0.1) }}
-        {{ slider("drop.resistant", "Resistant bacteria at the start", 0, 100) }}
+        {{ slider("drop.resistant", "Resistant bacteria at the start", 0, 160) }}
         {{ slider("drop.appetite", "Appetite of the white cells, 1e-9 mL/min", 0, 40, 0.5) }}
         {{ check("White cells follow the bacteria", "drop.hunting") }}
         {{ check("White cells call for help", "drop.backup") }}
@@ -176,26 +182,63 @@
       <h2>The virus</h2>
       {{ picker("body.virus", "Virus and study", viruses) }}
       <div id="virus-facts" class="facts"></div>
-      {{ slider("body.days", "Length, days", 1, 2000, 1, True) }}
-      {{ slider("body.dose", "Virus at the first moment", 1e-9, 1e6, 1, True) }}
+      {{ slider("body.days", "Length, days", 1, 4000, 1, True) }}
+
+      <div data-virus-kind="airway blood">
+        {{ slider("body.dose", "Virus at the first moment", 1e-9, 1e6, 1, True) }}
+      </div>
+
+      <div data-virus-kind="skin">
+        <h2>Where it starts</h2>
+        {{ slider("body.seeded", "Infected cells at the bottom, at the first moment", 0, 1e4, 1) }}
+        {{ slider("body.virions", "Virions landing on the scratch", 0, 1e12, 1, True, True) }}
+        {{ slider("body.basal", "Dividing cells in the patch", 10, 1e6, 1, True) }}
+      </div>
+
       <h2>Treatment</h2>
       {{ slider("body.blocks", "Share of the virus blocked, %", 0, 100, 1) }}
       <div data-when="body.blocks>0">
-        {{ slider("body.treat_day", "Day it starts", 0, 300, 0.5) }}
-        {{ segmented("body.blocking", "What the treatment does", [("entry", "Blocks cells being infected"), ("output", "Blocks virus being made")]) }}
+        {{ slider("body.treat_day", "Day it starts", 0, 3000, 0.5) }}
+        <div data-virus-kind="airway blood">
+          {{ segmented("body.blocking", "What the treatment does", [("entry", "Blocks cells being infected"), ("output", "Blocks virus being made")]) }}
+        </div>
       </div>
-      <h2>Defence</h2>
-      {{ check("Add killer cells that grow while the virus is there", "body.defence") }}
-      <details class="more"><summary>More options</summary>
-        {{ slider("body.target", "Cells the virus can infect at the start", 1, 1e12, 1, True) }}
-        {{ slider("body.infection", "How easily a virus infects a cell", 1e-9, 0.1, 1, True) }}
-        {{ slider("body.eclipse", "Hours before an infected cell sheds virus", 0, 48, 0.5) }}
-        {{ slider("body.death", "Infected cells lost per day, as a rate", 0.01, 50, 0.01, True) }}
-        {{ slider("body.output", "Virus made by one cell per day", 1e-4, 1e6, 1, True) }}
-        {{ slider("body.clearance", "Free virus cleared per day, as a rate", 0.01, 200, 0.01, True) }}
-        {{ slider("body.supply", "New target cells per day", 0, 1e6, 1, True, True) }}
-        {{ slider("body.renewal", "Target cells lost per day, as a rate", 0, 10, 0.001) }}
-      </details>
+
+      <div data-virus-kind="airway blood">
+        <h2>Defence</h2>
+        {{ check("Add killer cells that grow while the virus is there", "body.defence") }}
+        <details class="more"><summary>More options</summary>
+          {{ slider("body.target", "Cells the virus can infect at the start", 1, 1e12, 1, True) }}
+          {{ slider("body.infection", "How easily a virus infects a cell", 1e-9, 0.1, 1, True) }}
+          {{ slider("body.eclipse", "Hours before an infected cell sheds virus", 0, 48, 0.5) }}
+          {{ slider("body.death", "Infected cells lost per day, as a rate", 0.01, 50, 0.01, True) }}
+          {{ slider("body.output", "Virus made by one cell per day", 1e-4, 1e6, 1, True) }}
+          {{ slider("body.clearance", "Free virus cleared per day, as a rate", 0.01, 200, 0.01, True) }}
+          {{ slider("body.supply", "New target cells per day", 0, 1e6, 1, True, True) }}
+          {{ slider("body.renewal", "Target cells lost per day, as a rate", 0, 10, 0.001) }}
+        </details>
+      </div>
+
+      <div data-virus-kind="skin">
+        <h2>The immune response</h2>
+        {{ slider("body.killing", "Infected cells killed per day by one unit of defence", 0, 0.1, 0.0001) }}
+        {{ slider("body.immune_growth", "How fast the defence grows on the infected cells", 0, 0.01, 0.00001) }}
+        {{ slider("body.guards", "Defence at the first moment", 0, 1e6, 1, True, True) }}
+        <h2>The virus in the layers</h2>
+        {{ slider("body.burst", "Virions freed by one surface cell", 1e2, 1e8, 1, True) }}
+        {{ slider("body.mucus", "Virions cleared per day, as a rate", 0.05, 5, 0.01) }}
+        {{ slider("body.reach", "How easily a virion infects a dividing cell", 1e-15, 1e-5, 1, True) }}
+        <details class="more"><summary>More options</summary>
+          {{ slider("body.basal_growth", "Divisions per day at the bottom", 0, 1, 0.005) }}
+          {{ slider("body.parabasal_growth", "Divisions per day in the layer above", 0.01, 3, 0.01) }}
+          {{ slider("body.upper_growth", "Divisions per day in the upper layers, driven by the virus", 0, 5, 0.01) }}
+          {{ slider("body.basal_factor", "Infected cells at the bottom divide this many times faster", 1, 10, 0.1) }}
+          {{ slider("body.parabasal_factor", "Infected cells above divide this many times faster", 1, 10, 0.1) }}
+          {{ slider("body.migration", "How fast cells climb to the surface, per day", 0.01, 3, 0.01) }}
+          {{ slider("body.surface_loss", "Surface cells shed per day, as a rate", 0.01, 3, 0.01) }}
+          {{ slider("body.parabasal_bias", "Division bias in the layer above the bottom", -1, -0.0001, 0.0005) }}
+        </details>
+      </div>
     </section>
 
     <section data-for="infection">
@@ -227,9 +270,10 @@
     </section>
 
     <section>
-      <h2>Display</h2>
-      <div class="only-curves">{{ segmented("look.scale", "Vertical axis", [("log", "Logarithmic"), ("linear", "Linear")]) }}</div>
-      <div class="only-drop">{{ check("Show what the equations predict", "look.theory") }}</div>
+      <h2>The PDF report</h2>
+      <p class="hint">The page shows the simulation. The curves and the numbers go in the PDF, under Export.</p>
+      <div class="only-curves">{{ segmented("look.scale", "Vertical axis of the curve in the PDF", [("log", "Logarithmic"), ("linear", "Linear")]) }}</div>
+      <div class="only-drop">{{ check("Add what the equations predict to the PDF", "look.theory") }}</div>
       <button type="button" id="reset-values">Back to the starting values</button>
     </section>
 
@@ -251,7 +295,8 @@
         <dt><kbd>Home</kbd> <kbd>End</kbd></dt><dd>First or last moment</dd>
         <dt><kbd>M</kbd></dt><dd>Mark this moment for the PDF</dd>
         <dt><kbd>F</kbd></dt><dd>Only the simulation, on the full screen</dd>
-        <dt><kbd>C</kbd> <kbd>I</kbd> <kbd>P</kbd></dt><dd>Controls, info and plots</dd>
+        <dt><kbd>C</kbd></dt><dd>Settings</dd>
+        <dt><kbd>I</kbd></dt><dd>The information tab of this run</dd>
       </dl>
     </section>
   </aside>
@@ -266,32 +311,6 @@
 
 <div id="agent-note" role="status" hidden><b>Agent</b><span></span></div>
 
-<dialog id="share-dialog" aria-label="Share">
-  <div class="dialog-head"><h2>Share this experiment</h2><button type="button" class="close">Close</button></div>
-  <div id="share-ready">
-    <p>Scan the code with a phone on the same Wi-Fi, or send the link. It opens exactly what you see.</p>
-    <figure class="code"><img id="share-code" alt="QR code of the link" width="220" height="220"></figure>
-    <div class="copy-row"><input id="share-link" readonly aria-label="Link"><button type="button" id="share-copy" class="primary">Copy</button></div>
-    <p class="hint" id="share-name-note">This link uses the name of your computer. If a phone does not open it, write the IPv4 address below.</p>
-  </div>
-  <p id="share-searching" class="hint" role="status">Looking for the address of this computer</p>
-  <details class="more" id="share-help"><summary>The phone does not open it</summary>
-    <ul class="tools">
-      <li>Both devices must use the same Wi-Fi, not a guest network or mobile data.</li>
-      <li>If Windows asks, allow Docker or Python on private networks.</li>
-      <li>This program must keep running on this computer.</li>
-      <li>If the link does not start with the IPv4 address of your Wi-Fi, write that address below.</li>
-    </ul>
-  </details>
-  <div id="share-address">
-    <p id="share-missing">One number is missing: the address of this computer, which Docker hides from the page. Write it once and the code appears.</p>
-    <label for="share-host">IPv4 address of this computer</label>
-    <div class="copy-row"><input id="share-host" type="text" inputmode="decimal" placeholder="192.168.1.20" autocomplete="off" spellcheck="false"><button type="button" id="share-use">Use it</button></div>
-    <p class="hint">In Windows: Settings, Network and internet, Wi-Fi, properties of your network, IPv4 address. You only do this once.</p>
-    <p class="hint" id="share-check" role="status"></p>
-  </div>
-  <p class="notice">Anyone on this network can open the page while the program runs. There is no password, but they can only look and compute.</p>
-</dialog>
 
 <dialog id="export-dialog" aria-label="Export">
   <div class="dialog-head"><h2>Export this experiment</h2><button type="button" class="close">Close</button></div>
