@@ -344,7 +344,7 @@ impl Drop<'_> {
             return;
         }
         let spread = (2.0 * self.motion.phage * STEP).sqrt();
-        let fade = 1.0 - (-self.model.phage.decay * STEP).exp();
+        let fade = 1.0 - libm::exp(-self.model.phage.decay * STEP);
         let reach = self.motion.reach;
         let hunger = self.model.phage.adsorption * 1e12 * STEP / (PI * reach * reach * DEPTH);
         let targets: Vec<usize> =
@@ -371,7 +371,7 @@ impl Drop<'_> {
                     count += 1;
                 }
             });
-            if count == 0 || !self.rng.chance(1.0 - (-hunger * count as f64).exp()) {
+            if count == 0 || !self.rng.chance(1.0 - libm::exp(-hunger * count as f64)) {
                 return true;
             }
             let chosen = near[(self.rng.uniform() * count as f64) as usize];
@@ -441,12 +441,12 @@ impl Drop<'_> {
                 continue;
             }
             let pace = ration * paces.of(health);
-            if !self.rng.chance(1.0 - (-pace * STEP).exp()) {
+            if !self.rng.chance(1.0 - libm::exp(-pace * STEP)) {
                 continue;
             }
             let half = SPLIT_LENGTH / 4.0;
             let mut child = self.bacteria[index].clone();
-            let (dx, dy) = (half * child.angle.cos(), half * child.angle.sin());
+            let (dx, dy) = (half * libm::cos(child.angle), half * libm::sin(child.angle));
             let (x, turned_x) = fold(child.x + dx, WIDTH);
             let (y, turned_y) = fold(child.y + dy, HEIGHT);
             child.x = x;
@@ -473,7 +473,7 @@ impl Drop<'_> {
     fn step_neutrophils(&mut self, now: f64) {
         let Some(immunity) = self.model.immunity else { return };
         let arrivals = immunity.arrival(self.neutrophils.len() as f64 / VOLUME_ML, self.density()) * VOLUME_ML;
-        if self.rng.chance(1.0 - (-arrivals * STEP).exp()) {
+        if self.rng.chance(1.0 - libm::exp(-arrivals * STEP)) {
             let side = if self.rng.chance(0.5) { 0.0 } else { WIDTH - 0.01 };
             let y = self.rng.between(0.0, HEIGHT);
             self.add_neutrophils(1, Some((side, y)));
@@ -491,7 +491,7 @@ impl Drop<'_> {
             let mut reachable = Vec::new();
             for (i, cell) in self.bacteria.iter().enumerate() {
                 let (dx, dy) = (gap(x, cell.x, WIDTH), gap(y, cell.y, HEIGHT));
-                let distance = dx.hypot(dy);
+                let distance = libm::hypot(dx, dy);
                 if distance < NEUTROPHIL_REACH {
                     reachable.push(i);
                 }
@@ -502,22 +502,22 @@ impl Drop<'_> {
             }
             for (other, &(ox, oy)) in centres.iter().enumerate() {
                 let (dx, dy) = (gap(x, ox, WIDTH), gap(y, oy, HEIGHT));
-                let distance = dx.hypot(dy);
+                let distance = libm::hypot(dx, dy);
                 if other != index && distance < 11.0 {
                     let push = 0.4 * (11.0 - distance) / (distance + 0.1);
                     pull = (pull.0 - push * dx, pull.1 - push * dy);
                 }
             }
             let wobble = self.rng.between(-0.5, 0.5);
-            let hunting = self.settings.hunting && pull.0.hypot(pull.1) > 1e-6;
+            let hunting = self.settings.hunting && libm::hypot(pull.0, pull.1) > 1e-6;
             let cell = &mut self.neutrophils[index];
             if hunting {
-                cell.heading += 0.35 * gap(cell.heading, pull.1.atan2(pull.0), 2.0 * PI);
+                cell.heading += 0.35 * gap(cell.heading, libm::atan2(pull.1, pull.0), 2.0 * PI);
             }
             cell.heading += wobble;
             let pace = if hunting && reachable.len() > 2 { 0.4 * stride } else { stride };
-            let (nx, turned_x) = fold(x + pace * cell.heading.cos(), WIDTH);
-            let (ny, turned_y) = fold(y + pace * cell.heading.sin(), HEIGHT);
+            let (nx, turned_x) = fold(x + pace * libm::cos(cell.heading), WIDTH);
+            let (ny, turned_y) = fold(y + pace * libm::sin(cell.heading), HEIGHT);
             cell.x = nx;
             cell.y = ny;
             cell.heading = turn_back(cell.heading, turned_x, turned_y);
@@ -527,7 +527,7 @@ impl Drop<'_> {
             let local = reachable.len() as f64 / (area * DEPTH * 1e-12);
             let crowd = if self.settings.hunting { local } else { everywhere };
             let rate = immunity.kill * local / (1.0 + crowd / immunity.half_kill);
-            if self.rng.chance(1.0 - (-rate * STEP).exp()) {
+            if self.rng.chance(1.0 - libm::exp(-rate * STEP)) {
                 let chosen = reachable[(self.rng.uniform() * reachable.len() as f64) as usize];
                 let victim = self.bacteria.swap_remove(chosen);
                 self.neutrophils[index].eaten += 1;
@@ -545,8 +545,8 @@ impl Drop<'_> {
             for cell in &mut self.bacteria {
                 let along = self.rng.between(-1.0, 1.0) * spread * 2.1;
                 let (dx, dy) = self.rng.kick(0.4 * spread);
-                let (x, turned_x) = fold(cell.x + along * cell.angle.cos() + dx, WIDTH);
-                let (y, turned_y) = fold(cell.y + along * cell.angle.sin() + dy, HEIGHT);
+                let (x, turned_x) = fold(cell.x + along * libm::cos(cell.angle) + dx, WIDTH);
+                let (y, turned_y) = fold(cell.y + along * libm::sin(cell.angle) + dy, HEIGHT);
                 cell.x = x;
                 cell.y = y;
                 cell.angle = turn_back(cell.angle, turned_x, turned_y) + self.rng.between(-turn, turn);
@@ -564,7 +564,7 @@ impl Drop<'_> {
             .iter()
             .map(|c| {
                 let half = 0.5 * length(c, now, growth) - CELL_RADIUS;
-                let (dx, dy) = (half * c.angle.cos(), half * c.angle.sin());
+                let (dx, dy) = (half * libm::cos(c.angle), half * libm::sin(c.angle));
                 [(-dx, -dy), (0.0, 0.0), (dx, dy)]
             })
             .collect();
@@ -578,7 +578,7 @@ impl Drop<'_> {
                 for a in beads[i] {
                     for b in beads[j] {
                         let (dx, dy) = (cx + b.0 - a.0, cy + b.1 - a.1);
-                        let distance = dx.hypot(dy).max(1e-3);
+                        let distance = libm::hypot(dx, dy).max(1e-3);
                         let overlap = 2.0 * CELL_RADIUS - distance;
                         if overlap > 0.0 {
                             let (fx, fy) = (-0.22 * overlap * dx / distance, -0.22 * overlap * dy / distance);
@@ -591,7 +591,7 @@ impl Drop<'_> {
             });
         }
         for ((cell, (dx, dy, turn)), beads) in self.bacteria.iter_mut().zip(push).zip(&beads) {
-            let half = beads[2].0.hypot(beads[2].1) + CELL_RADIUS;
+            let half = libm::hypot(beads[2].0, beads[2].1) + CELL_RADIUS;
             cell.x = (cell.x + dx.clamp(-1.0, 1.0)).clamp(half.min(0.5 * WIDTH), WIDTH - half.min(0.5 * WIDTH));
             cell.y = (cell.y + dy.clamp(-1.0, 1.0)).clamp(half.min(0.5 * HEIGHT), HEIGHT - half.min(0.5 * HEIGHT));
             cell.angle += turn.clamp(-0.3, 0.3);
@@ -670,7 +670,7 @@ fn turn_back(angle: f64, across: bool, down: bool) -> f64 {
 
 fn length(cell: &Bacterium, now: f64, growth: f64) -> f64 {
     let full = SPLIT_LENGTH - 1.6;
-    1.6 + full * (1.0 - (-growth * (now - cell.born).max(0.0)).exp())
+    1.6 + full * (1.0 - libm::exp(-growth * (now - cell.born).max(0.0)))
 }
 
 fn thin(film: &mut Recording) {

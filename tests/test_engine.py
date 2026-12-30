@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from hashlib import sha256
+
 import numpy as np
 import phage_engine as engine
 import pytest
@@ -68,6 +70,12 @@ def test_the_chemostat_agrees_with_scipy() -> None:
     for name, exact in (("nutrient", reference[0]), ("susceptible", reference[1]), ("phages", reference[2])):
         assert np.abs(found[name] / exact - 1).max() < 1e-3, name
     assert np.abs(found["infected"][5:] / reference[3:].sum(axis=0)[5:] - 1).max() < 1e-3
+
+
+def test_a_seed_gives_the_same_drop_on_every_computer() -> None:
+    link = "mode=drop&mutation=2&cells=19&phages=8&minutes=240&bacteria=80&seed=27"
+    cells = views.arrays(views.run(views.view_from_link(link)))["bacteria_cells"]
+    assert sha256(",".join(map(str, cells)).encode()).hexdigest()[:16] == "d6551c12d4ca8a5b"
 
 
 def test_every_check_of_the_accuracy_report_passes() -> None:

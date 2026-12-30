@@ -32,7 +32,7 @@ This is an update of a repository that was already published, not a new project.
 - **The PDF lists every setting of the run,** grouped as in the controls, including the ones inside **More options**, the ones hidden because they belong to another kind of virus, and the phages you added by hand.
 - **The QR code is gone from the page.** Share and its dialog are no longer shown. The code and the `/api/qr.svg` route are still in the repository, unused, for when the feature comes back.
 - **Side by side.** Comparing two runs whose lengths differ by more than eight times now gives each its own clock, so influenza over twelve days and HPV over three years can be watched together.
-- **Scenes and tests.** The catalogue has 35 scenes, and the suites are 44 Rust tests, 207 Python tests and 28 accuracy checks.
+- **Scenes and tests.** The catalogue has 35 scenes, and the suites are 44 Rust tests, 208 Python tests and 28 accuracy checks.
 
 ![Influenza in the airway on day 2 and HIV in the blood on day 31, side by side](docs/img/05-compare.png)
 
@@ -149,10 +149,10 @@ These 28 checks run live behind the **Accuracy** button and in the Rust tests. E
 | Mean of 4,000 random colonies against exponential growth | 0.8% | 2% |
 | Chance that a small colony dies out against the exact formula | 0.007 | 0.03 |
 | Cultures without mutants, the Luria-Delbrück experiment | 0.016 | 0.03 |
-| Phages in the drop, mean of 96 runs against the equations | 1.9% | 5% |
-| White cells in the drop, mean of 96 runs against the equations | 14.5% | 20% |
+| Phages in the drop, mean of 96 runs against the equations | 1.8% | 5% |
+| White cells in the drop, mean of 96 runs against the equations | 14.6% | 20% |
 | Two species eating one sugar in the drop, mean of 40 runs against Monod | 0.8% | 5% |
-| Food map against the exact diffusion of a rippled uptake | 1.9e-11 | 1e-9 |
+| Food map against the exact diffusion of a rippled uptake | 3.5e-11 | 1e-9 |
 | The species with the lower R* wins and the food left equals that R* | 1.0e-7 | 1e-4 |
 | The winner swaps around the crossing dilution rate, wrong cases out of 2 | 0 | 0 |
 | Phages on the better competitor let both live, food left at the rival R* | 9.0e-15 | 1e-3 |
@@ -650,6 +650,7 @@ In PowerShell, write `curl.exe` instead of `curl`.
 - **Two ways of simulating, on purpose.** Equations handle ten billion bacteria in a millisecond, but cannot say that the last three were lucky. Agents can, and they stop being practical at a few hundred. The page shows both on the same chart.
 - **The whole film is computed before it plays.** A drop travels to the browser as a recording, so you can drag the time back and forth. Adding cells at minute 30 computes the run again with the same random numbers, and the first 30 minutes stay identical.
 - **Rust inside Python instead of a separate server.** Flask and the engine share one process. The cost is a compile step.
+- **The same seed gives the same drop on every computer.** The drop takes `exp`, `sin` and the rest from the Rust crate `libm`. The ones of the operating system differ in the last digit, and that was enough to change how a run ended.
 - **My own solver instead of a library.** It is about 200 lines, handles doses and extinction, and is checked against SciPy. An earlier version timed extinction by the output grid and could be half an hour off, so now it shortens its steps when a population is about to vanish.
 - **Movement is slowed on screen.** A real *E. coli* swims 30 µm per second and would cross the picture in a blink. The times of growth, infection and eating are not changed.
 - **The drop is the shape of the screen.** An earlier version filled the window with about two thirds of the drop; then the whole drop fitted but its edges wrapped around, so a cell that left on one side came back on the other and looked as if it had teleported; then the edges became walls, and a square drop on a wide screen left two empty bands. The world is now 160 × 100 µm, which fills a window edge to edge, and the four sides are walls. The cost is paid twice over in the same place: a larger, closed drop mixes more slowly, and the gap between the agents and the equations went from 4% to 12.4% to 14.5%.

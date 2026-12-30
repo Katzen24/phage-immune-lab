@@ -44,7 +44,7 @@ impl FoodMap {
                 let (across, down) = (wave % WIDE, wave / WIDE);
                 let kx = TAU * signed(across, WIDE) / (2.0 * WIDTH);
                 let ky = TAU * signed(down, TALL) / (2.0 * HEIGHT);
-                *value += (TAU * (across as f64 * x + down as f64 * y)).cos() / (DIFFUSION * (kx * kx + ky * ky));
+                *value += libm::cos(TAU * (across as f64 * x + down as f64 * y)) / (DIFFUSION * (kx * kx + ky * ky));
             }
             *value /= (WIDE * TALL) as f64;
         }

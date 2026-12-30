@@ -42,7 +42,7 @@ impl Rng {
     }
 
     pub fn exponential(&mut self, rate: f64) -> f64 {
-        -self.uniform().ln() / rate
+        -libm::log(self.uniform()) / rate
     }
 
     pub fn erlang(&mut self, mean: f64, stages: usize) -> f64 {

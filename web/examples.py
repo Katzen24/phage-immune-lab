@@ -22,7 +22,7 @@ EXAMPLES = [
     (
         "guards",
         "White cells against bacteria",
-        "Nineteen white cells and twenty bacteria, with no phages. The drop is clear in about 36 minutes.",
+        "No phages. A lucky run, clear in about 38 minutes: with most seeds some bacteria are left.",
         "mode=drop&phages=0&cells=19&bacteria=20&minutes=120&seed=4",
     ),
     (
@@ -40,8 +40,8 @@ EXAMPLES = [
     (
         "rescue",
         "Phages and white cells together",
-        "Resistant bacteria escape the phages, and the white cells finish the job in about an hour.",
-        "mode=drop&mutation=2&cells=19&phages=8&minutes=240&bacteria=80&seed=1",
+        "Resistant bacteria escape the phages, and the white cells finish the job in about 75 minutes.",
+        "mode=drop&mutation=2&cells=19&phages=8&minutes=240&bacteria=80&seed=27",
     ),
     (
         "dinner",
